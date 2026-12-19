@@ -462,6 +462,14 @@ struct SettingsPage: View {
         }
     }
 
+    /// Efforts the chosen model supports (ChatGPT reports them); otherwise the usual levels.
+    func effortsFor(app: String, model: String, options: [ModelOption]) -> [String] {
+        let known = options.first { $0.id.lowercased() == model.lowercased() }?.efforts ?? []
+        if !known.isEmpty { return known }
+        if model.isEmpty, app == "codex" { return Array(Set(options.flatMap(\.efforts))).sorted { EffortSelect.rank($0) < EffortSelect.rank($1) } }
+        return app == "claude" ? ["low", "medium", "high", "xhigh", "max"] : ["minimal", "low", "medium", "high", "xhigh"]
+    }
+
     func advisorPicker(_ sel: Binding<String>) -> some View {
         Picker("", selection: sel) { Text("ChatGPT").tag("chatgpt"); Text("Claude").tag("claude"); Text("OpenCode").tag("opencode") }
             .pickerStyle(.segmented).labelsHidden().frame(width: 260)
@@ -470,11 +478,11 @@ struct SettingsPage: View {
     @ViewBuilder func advisorGroup(_ name: String, app: String, model: Binding<String>, effort: Binding<String>, allowed: Binding<[String]>, options: [ModelOption], modelHint: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) { AppMark(app: app, size: 12).foregroundStyle(Palette.app(app)); Text(name).font(.subheadline.weight(.semibold)) }.padding(.top, 8)
-            field("Default model", "Used when the agent names no model (\(modelHint)). Empty: the first allowed model, else \(name)'s default.") {
-                TextField("default", text: model).frame(width: 260)
+            field("Default model", "Used when the agent names no model. Default: the first allowed model, else \(name)'s own default. Only allowed models are offered once you restrict them.") {
+                ModelSelect(value: model, options: allowed.wrappedValue.isEmpty ? options : allowed.wrappedValue.map { id in options.first { $0.id == id } ?? ModelOption(id: id, name: id, efforts: []) })
             }
-            field("Default effort", app == "opencode" ? "The model variant (provider/model#variant), e.g. high. Empty: the model's default." : "low, medium, high… Empty: the model's default.") {
-                TextField("default", text: effort).frame(width: 260)
+            field("Default effort", app == "opencode" ? "The model variant (provider/model#variant). Default: the model's own." : "Reasoning effort. Default: the model's own.") {
+                EffortSelect(value: effort, efforts: effortsFor(app: app, model: model.wrappedValue, options: options))
             }
             field("Allowed models", allowed.wrappedValue.isEmpty ? "Any model. Add models to restrict \(name) advisors to them." : "Only these models. The agent sees this list in its tool descriptions.") {
                 ModelAllowlist(selection: allowed, options: options) { await loadCatalog(refresh: true) }
@@ -566,6 +574,63 @@ struct ModelAllowlist: View {
         let v = custom.trimmingCharacters(in: .whitespaces)
         if !v.isEmpty && !selection.contains(v) { selection.append(v) }
         custom = ""
+    }
+}
+
+/// A dropdown of models: "Default" plus the models offered, in submenus per provider when there are many.
+struct ModelSelect: View {
+    @Binding var value: String
+    let options: [ModelOption]
+
+    var groups: [(String, [ModelOption])] {
+        Dictionary(grouping: options, by: { ModelBrowser.providerOf($0.id) }).map { ($0.key, $0.value.sorted { $0.id < $1.id }) }.sorted { $0.0 < $1.0 }
+    }
+
+    var body: some View {
+        Menu {
+            Button { value = "" } label: { if value.isEmpty { Label("Default", systemImage: "checkmark") } else { Text("Default") } }
+            Divider()
+            if options.count > 25 && groups.count > 1 {
+                ForEach(groups, id: \.0) { g in
+                    Menu("\(g.0.isEmpty ? "other" : g.0) (\(g.1.count))") { ForEach(g.1) { item($0) } }
+                }
+            } else {
+                ForEach(options) { item($0) }
+            }
+            if !value.isEmpty && !options.contains(where: { $0.id == value }) {
+                Divider()
+                Label("\(value) (not in the list)", systemImage: "checkmark")
+            }
+        } label: {
+            Text(value.isEmpty ? "Default" : value).font(value.isEmpty ? .body : .body.monospaced())
+        }
+        .fixedSize()
+        .frame(width: 320, alignment: .leading)
+    }
+
+    @ViewBuilder func item(_ m: ModelOption) -> some View {
+        Button { value = m.id } label: {
+            let title = m.name != m.id ? "\(m.id) — \(m.name)" : m.id
+            if value == m.id { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
+    }
+}
+
+/// A dropdown of reasoning efforts: "Default" plus the levels the model supports.
+struct EffortSelect: View {
+    @Binding var value: String
+    let efforts: [String]
+    static func rank(_ e: String) -> Int { ["none", "minimal", "low", "medium", "high", "xhigh", "max"].firstIndex(of: e) ?? 99 }
+
+    var body: some View {
+        Picker("", selection: $value) {
+            Text("Default").tag("")
+            ForEach(efforts, id: \.self) { Text($0).tag($0) }
+            if !value.isEmpty && !efforts.contains(value) { Text("\(value) (not offered)").tag(value) }
+        }
+        .labelsHidden()
+        .fixedSize()
+        .frame(width: 320, alignment: .leading)
     }
 }
 
