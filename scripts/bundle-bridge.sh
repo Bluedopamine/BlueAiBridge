@@ -40,7 +40,20 @@ mkdir -p "$OUT/node"
 case "$ARCHIVE" in
   *.tar.xz) tar -xJf "$CACHE/$ARCHIVE" -C "$OUT/node" --strip-components=2 "node-v$NODE_VERSION-$PLATFORM/bin/node" ;;
   *.tar.gz) tar -xzf "$CACHE/$ARCHIVE" -C "$OUT/node" --strip-components=2 "node-v$NODE_VERSION-$PLATFORM/bin/node" ;;
-  *.zip) unzip -p "$CACHE/$ARCHIVE" "node-v$NODE_VERSION-$PLATFORM/node.exe" > "$OUT/node/node.exe" ;;
+  *.zip)
+    # Windows runners may lack unzip: fall back to Python's zipfile (or PowerShell)
+    ENTRY="node-v$NODE_VERSION-$PLATFORM/node.exe"
+    if command -v unzip >/dev/null; then
+      unzip -p "$CACHE/$ARCHIVE" "$ENTRY" > "$OUT/node/node.exe"
+    elif PY=$(command -v python3 || command -v python); then
+      "$PY" -c 'import sys, zipfile, shutil; z = zipfile.ZipFile(sys.argv[1]); shutil.copyfileobj(z.open(sys.argv[2]), open(sys.argv[3], "wb"))' "$CACHE/$ARCHIVE" "$ENTRY" "$OUT/node/node.exe"
+    else
+      TMPX=$(mktemp -d)
+      powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$CACHE/$ARCHIVE")' -DestinationPath '$(cygpath -w "$TMPX")'"
+      mv "$TMPX/$ENTRY" "$OUT/node/node.exe"
+      rm -rf "$TMPX"
+    fi
+    ;;
 esac
 chmod 755 "$OUT/node/$EXE"
 

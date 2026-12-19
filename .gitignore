@@ -14,3 +14,4 @@ desktop/.idea/
 *.iml
 # local
 .claude/settings.local.json
+out/
