@@ -68,6 +68,7 @@ export class Store {
     if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
     this.db.exec(SCHEMA);
+    this.migrate();
     if (file !== ":memory:") {
       try {
         fs.chmodSync(file, 0o600);
@@ -79,6 +80,26 @@ export class Store {
 
   close() {
     this.db.close();
+  }
+
+  /** Columns added after 1.0.2: model / effort per chat and message, the advisor's app, model and effort per link. */
+  private migrate() {
+    const cols = (t: string) => new Set((this.db.prepare(`PRAGMA table_info(${t})`).all() as Row[]).map((r) => String(r.name)));
+    const add = (t: string, defs: [string, string][]) => {
+      const have = cols(t);
+      for (const [name, type] of defs) if (!have.has(name)) this.db.exec(`ALTER TABLE ${t} ADD COLUMN ${name} ${type}`);
+    };
+    add("clients", [["model", "TEXT"], ["effort", "TEXT"]]);
+    add("links", [["reviewer_app", "TEXT"], ["model", "TEXT"], ["effort", "TEXT"]]);
+    add("messages", [["model", "TEXT"], ["effort", "TEXT"]]);
+  }
+
+  /** Looks up a sender's model and effort when a message is stored (set by the bridge). */
+  modelResolver: ((e: Endpoint) => { model: string | null; effort: string | null }) | null = null;
+
+  setClientModel(e: Endpoint, model: string | null, effort: string | null) {
+    if (!model && !effort) return;
+    this.db.prepare("UPDATE clients SET model = COALESCE(?, model), effort = COALESCE(?, effort) WHERE key = ?").run(model, effort, keyOf(e));
   }
 
   // ---------- counters & ids ----------
@@ -190,17 +211,17 @@ export class Store {
 
   // ---------- links ----------
 
-  createLink(l: Omit<Link, "id" | "createdAt" | "updatedAt" | "closedAt" | "closeReason">): Link {
+  createLink(l: Omit<Link, "id" | "createdAt" | "updatedAt" | "closedAt" | "closeReason" | "reviewerApp" | "model" | "effort"> & Partial<Pick<Link, "reviewerApp" | "model" | "effort">>): Link {
     const id = this.nextId("L");
     const t = now();
     this.db
       .prepare(
-        `INSERT INTO links(id, kind, review_kind, status, requester, reviewer, join_code, delivery, round, paths, title, own_initiative, fingerprints, created_at, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO links(id, kind, review_kind, status, requester, reviewer, reviewer_app, model, effort, join_code, delivery, round, paths, title, own_initiative, fingerprints, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, l.kind, l.reviewKind, l.status, epStr(l.requester), epStr(l.reviewer), l.joinCode, l.delivery, l.round, JSON.stringify(l.paths), l.title, l.ownInitiative ? 1 : 0, JSON.stringify(l.fingerprints), t, t);
+      .run(id, l.kind, l.reviewKind, l.status, epStr(l.requester), epStr(l.reviewer), l.reviewerApp ?? l.reviewer?.app ?? null, l.model ?? null, l.effort ?? null, l.joinCode, l.delivery, l.round, JSON.stringify(l.paths), l.title, l.ownInitiative ? 1 : 0, JSON.stringify(l.fingerprints), t, t);
     const link = this.link(id)!;
-    this.event("link.created", { linkId: id, actor: keyOf(l.requester), data: { kind: l.kind, reviewKind: l.reviewKind, reviewer: epStr(l.reviewer), delivery: l.delivery, joinCode: !!l.joinCode, title: l.title } });
+    this.event("link.created", { linkId: id, actor: keyOf(l.requester), data: { kind: l.kind, reviewKind: l.reviewKind, reviewer: epStr(l.reviewer), reviewerApp: l.reviewerApp ?? l.reviewer?.app ?? null, model: l.model ?? null, effort: l.effort ?? null, delivery: l.delivery, joinCode: !!l.joinCode, title: l.title } });
     return link;
   }
 
@@ -214,7 +235,7 @@ export class Store {
     return r ? rowLink(r) : null;
   }
 
-  updateLink(id: string, patch: Partial<Pick<Link, "status" | "reviewer" | "round" | "paths" | "title" | "fingerprints" | "delivery" | "joinCode" | "closeReason" | "reviewKind" | "ownInitiative">>) {
+  updateLink(id: string, patch: Partial<Pick<Link, "status" | "reviewer" | "round" | "paths" | "title" | "fingerprints" | "delivery" | "joinCode" | "closeReason" | "reviewKind" | "ownInitiative" | "reviewerApp" | "model" | "effort">>) {
     const sets: string[] = ["updated_at = ?"];
     const args: (string | number | null)[] = [now()];
     const map: Record<string, [string, (v: never) => string | number | null]> = {
@@ -229,6 +250,9 @@ export class Store {
       closeReason: ["close_reason", (v: string | null) => v],
       reviewKind: ["review_kind", (v: string | null) => v],
       ownInitiative: ["own_initiative", (v: boolean) => (v ? 1 : 0)],
+      reviewerApp: ["reviewer_app", (v: string | null) => v],
+      model: ["model", (v: string | null) => v],
+      effort: ["effort", (v: string | null) => v],
     };
     for (const [k, v] of Object.entries(patch)) {
       const m = map[k];
@@ -256,22 +280,36 @@ export class Store {
 
   // ---------- messages ----------
 
-  createMessage(m: { linkId: string | null; kind: MessageKind; from: Endpoint | null; to: Endpoint | null; body: string; decision?: Decision | null; round?: number; replyTo?: string | null; state?: MessageState; channel?: Message["channel"] }): Message {
+  createMessage(m: { linkId: string | null; kind: MessageKind; from: Endpoint | null; to: Endpoint | null; body: string; decision?: Decision | null; round?: number; replyTo?: string | null; state?: MessageState; channel?: Message["channel"]; model?: string | null; effort?: string | null }): Message {
     const id = this.nextId("M");
+    let model = m.model ?? null;
+    let effort = m.effort ?? null;
+    if (m.from && !model) {
+      let found: { model: string | null; effort: string | null } = { model: null, effort: null };
+      try {
+        found = this.modelResolver?.(m.from) ?? found;
+      } catch {
+        /* unknown */
+      }
+      const c = this.client(m.from);
+      model = found.model ?? c?.model ?? null;
+      effort = effort ?? found.effort ?? (found.model ? null : (c?.effort ?? null));
+      if (found.model) this.setClientModel(m.from, found.model, found.effort);
+    }
     const bytes = bytesOf(m.body) + (m.decision ? bytesOf(JSON.stringify(m.decision)) : 0);
     this.db
       .prepare(
-        `INSERT INTO messages(id, link_id, kind, from_ep, to_ep, body, decision, round, reply_to, state, channel, bytes, created_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO messages(id, link_id, kind, from_ep, to_ep, body, decision, round, reply_to, state, channel, bytes, created_at, model, effort)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, m.linkId, m.kind, epStr(m.from), epStr(m.to), m.body, m.decision ? JSON.stringify(m.decision) : null, m.round ?? 1, m.replyTo ?? null, m.state ?? "pending", m.channel ?? null, bytes, now());
+      .run(id, m.linkId, m.kind, epStr(m.from), epStr(m.to), m.body, m.decision ? JSON.stringify(m.decision) : null, m.round ?? 1, m.replyTo ?? null, m.state ?? "pending", m.channel ?? null, bytes, now(), model, effort);
     const msg = this.message(id)!;
     this.event("message.created", {
       linkId: m.linkId,
       messageId: id,
       actor: epStr(m.from),
       bytes,
-      data: { kind: m.kind, to: epStr(m.to), round: msg.round, decision: m.decision?.decision ?? null },
+      data: { kind: m.kind, to: epStr(m.to), round: msg.round, decision: m.decision?.decision ?? null, model, effort },
     });
     return msg;
   }
@@ -281,7 +319,7 @@ export class Store {
     return r ? rowMessage(r) : null;
   }
 
-  updateMessage(id: string, patch: Partial<Pick<Message, "state" | "channel" | "attempts" | "error" | "deferredUntil" | "deferReason" | "deliveredAt" | "answeredAt" | "clientId" | "to">>) {
+  updateMessage(id: string, patch: Partial<Pick<Message, "state" | "channel" | "attempts" | "error" | "deferredUntil" | "deferReason" | "deliveredAt" | "answeredAt" | "clientId" | "to" | "model" | "effort">>) {
     const cols: Record<string, string> = {
       state: "state",
       channel: "channel",
@@ -293,6 +331,8 @@ export class Store {
       answeredAt: "answered_at",
       clientId: "client_id",
       to: "to_ep",
+      model: "model",
+      effort: "effort",
     };
     const sets: string[] = [];
     const args: (string | number | null)[] = [];
@@ -441,6 +481,8 @@ function rowClient(r: Row): ClientInfo {
     firstSeen: Number(r.first_seen),
     lastSeen: Number(r.last_seen),
     listenerAt: r.listener_at == null ? null : Number(r.listener_at),
+    model: (r.model as string) ?? null,
+    effort: (r.effort as string) ?? null,
   };
 }
 
@@ -452,6 +494,9 @@ function rowLink(r: Row): Link {
     status: r.status as Link["status"],
     requester: epParse(r.requester)!,
     reviewer: epParse(r.reviewer),
+    reviewerApp: ((r.reviewer_app as string) ?? epParse(r.reviewer)?.app ?? null) as Link["reviewerApp"],
+    model: (r.model as string) ?? null,
+    effort: (r.effort as string) ?? null,
     joinCode: (r.join_code as string) ?? null,
     delivery: r.delivery as Link["delivery"],
     round: Number(r.round),
@@ -488,6 +533,8 @@ function rowMessage(r: Row): Message {
     deliveredAt: r.delivered_at == null ? null : Number(r.delivered_at),
     answeredAt: r.answered_at == null ? null : Number(r.answered_at),
     clientId: (r.client_id as string) ?? null,
+    model: (r.model as string) ?? null,
+    effort: (r.effort as string) ?? null,
   };
 }
 

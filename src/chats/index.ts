@@ -198,7 +198,7 @@ export async function listChats(opts: { app?: App; query?: string; folder?: stri
   const q = opts.query?.trim().toLowerCase();
   const out: ChatSummary[] = [];
   let complete = true;
-  const apps: App[] = opts.app ? [opts.app] : ["claude", "codex"];
+  const apps: App[] = opts.app ? (opts.app === "opencode" ? [] : [opts.app]) : ["claude", "codex"];
   for (const app of apps) {
     const files = (app === "claude" ? claudeFiles() : codexFiles()).sort((a, b) => b.mtime - a.mtime);
     const names = app === "codex" ? codexIndex() : null;
@@ -229,7 +229,7 @@ export async function listChats(opts: { app?: App; query?: string; folder?: stri
 // reading one chat
 // =====================================================================
 
-function claudeFileOf(id: string): string | null {
+export function claudeFileOf(id: string): string | null {
   return claudeFiles().find((f) => f.id === id)?.file ?? null;
 }
 
@@ -333,6 +333,7 @@ async function codexMessages(file: string, includeTools: boolean): Promise<{ mes
 }
 
 export async function chatPage(app: App, id: string, opts: { cursor?: string; includeTools?: boolean; pageSize?: number } = {}): Promise<ChatPage> {
+  if (app === "opencode") throw new BridgeError("OpenCode sessions are kept by OpenCode itself: open them with `opencode` (BlueAIBridge shows their messages under Conversations)");
   const file = app === "claude" ? claudeFileOf(id) : rolloutOf(id);
   if (!file) throw new BridgeError(`no ${appName(app)} chat ${id} on this computer`);
   const r = app === "claude" ? await claudeMessages(file, !!opts.includeTools) : await codexMessages(file, !!opts.includeTools);
@@ -370,6 +371,7 @@ export async function readChat(
   policy: { reviewers: string[]; allowReviewers: boolean },
 ): Promise<ToolResult> {
   const app: App = a.app ?? otherApp(caller.app);
+  if (app === "opencode") throw new BridgeError("OpenCode sessions can't be read here: they are kept by OpenCode itself");
   if (app === caller.app && !a.app) throw new BridgeError("read your own app's chats with your own tools");
   const guard = (ep: Endpoint) => {
     if (!policy.allowReviewers && policy.reviewers.includes(keyOf(ep)))

@@ -249,7 +249,7 @@ function LinkView({ id }: { id: string }) {
   );
 }
 
-function Participant({ e, title, role }: { e: { app: "claude" | "codex"; id: string }; title?: string | null; role: string }) {
+function Participant({ e, title, role }: { e: { app: "claude" | "codex" | "opencode"; id: string }; title?: string | null; role: string }) {
   return (
     <span className="row" title={`${e.app}:${e.id}`}>
       <AppBadge e={e} compact />

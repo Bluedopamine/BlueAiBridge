@@ -14,7 +14,9 @@ import { ensureDirs, paths, writeAtomic } from "../shared/paths.js";
 import { loadConfig, loadRules, saveConfig, saveRules, DEFAULT_CONFIG } from "../shared/config.js";
 import { now, randomToken } from "../shared/util.js";
 import type { BridgeEvent } from "../shared/types.js";
+import { keyOf } from "../shared/types.js";
 import { VERSION } from "../version.js";
+import { modelCatalog } from "./models.js";
 
 const DASHBOARD_DIR = path.resolve(import.meta.dirname, "../../dashboard");
 
@@ -114,6 +116,7 @@ export async function startBroker(opts: { port?: number; dbFile?: string; quietE
   async function rpc(req: http.IncomingMessage, res: http.ServerResponse) {
     const { op, caller, args } = (await body(req)) as { op: string; caller: Caller; args: Record<string, unknown> };
     if (!caller?.app || !caller?.id) throw new HttpError(400, "caller identity missing");
+    await bridge.identify(caller);
     const a = (args ?? {}) as never;
     let out;
     switch (op) {
@@ -168,6 +171,22 @@ export async function startBroker(opts: { port?: number; dbFile?: string; quietE
     const m = (re: RegExp) => re.exec(p);
     let mm: RegExpExecArray | null;
 
+    /** Model and effort of both ends of a link: what each chat last ran with, else what was asked for the advisor. */
+    const participantModels = (l: import("../shared/types.js").Link) => {
+      // what each end ran with in this conversation (the messages), not what the chat uses today
+      const msgs = store.messages({ linkId: l.id, order: "asc", limit: 2000 });
+      const rqMsg = msgs.find((m) => m.model && m.from && keyOf(m.from) === keyOf(l.requester));
+      const rvMsg = l.reviewer ? msgs.findLast((m) => m.model && m.from && keyOf(m.from) === keyOf(l.reviewer!)) : undefined;
+      const rq = rqMsg ? null : store.client(l.requester);
+      const rv = rvMsg || !l.reviewer ? null : store.client(l.reviewer);
+      return {
+        requesterModel: rqMsg?.model ?? rq?.model ?? null,
+        requesterEffort: rqMsg ? rqMsg.effort : (rq?.effort ?? null),
+        reviewerModel: rvMsg?.model ?? rv?.model ?? l.model,
+        reviewerEffort: rvMsg ? rvMsg.effort : (rv?.effort ?? l.effort),
+      };
+    };
+
     if (req.method === "GET") {
       if (p === "/api/summary") return json(res, 200, { range, ...store.summary(since), version: VERSION, startedAt, config: loadConfig() });
       if (p === "/api/series") return json(res, 200, { range, bucketMs: BUCKETS[range], points: store.series(since, BUCKETS[range]) });
@@ -175,6 +194,7 @@ export async function startBroker(opts: { port?: number; dbFile?: string; quietE
         return json(res, 200, {
           links: store.links({ status: q("status")?.split(",").filter(Boolean), kind: q("kind"), search: q("q"), limit: Number(q("limit") ?? 100), offset: Number(q("offset") ?? 0) }).map((l) => ({
             ...l,
+            ...participantModels(l),
             messageCount: store.messages({ linkId: l.id, limit: 1000 }).length,
             lastMessage: store.messages({ linkId: l.id, limit: 1 })[0] ?? null,
           })),
@@ -182,7 +202,7 @@ export async function startBroker(opts: { port?: number; dbFile?: string; quietE
       if ((mm = m(/^\/api\/links\/(L\d+)$/))) {
         const link = store.link(mm[1]);
         if (!link) throw new HttpError(404, "no such link");
-        return json(res, 200, { link, messages: store.messages({ linkId: link.id, order: "asc", limit: 2000 }), events: store.events({ linkId: link.id, limit: 500 }).reverse(), requester: store.client(link.requester), reviewer: link.reviewer ? store.client(link.reviewer) : null });
+        return json(res, 200, { link: { ...link, ...participantModels(link) }, messages: store.messages({ linkId: link.id, order: "asc", limit: 2000 }), events: store.events({ linkId: link.id, limit: 500 }).reverse(), requester: store.client(link.requester), reviewer: link.reviewer ? store.client(link.reviewer) : null });
       }
       if (p === "/api/messages")
         return json(res, 200, {
@@ -206,6 +226,7 @@ export async function startBroker(opts: { port?: number; dbFile?: string; quietE
       if (p === "/api/autos") return json(res, 200, { autos: store.autos() });
       if (p === "/api/config") return json(res, 200, { config: loadConfig(), defaults: DEFAULT_CONFIG, file: paths.config() });
       if (p === "/api/rules") return json(res, 200, { rules: loadRules(), file: paths.rules() });
+      if (p === "/api/models") return json(res, 200, await modelCatalog(url.searchParams.get("refresh") === "1"));
       if (p === "/api/limits") return json(res, 200, { limits: await bridge.cachedLimits().catch(() => null) });
       if (p === "/api/install") {
         const { installStatus } = await import("../install/installer.js");

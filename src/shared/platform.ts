@@ -99,6 +99,19 @@ export function locateClaude(): Located | null {
   return null;
 }
 
+/** OpenCode CLI: on PATH or its own installer's folder (~/.opencode/bin). */
+export function locateOpencode(): Located | null {
+  if (process.env.BLUE_AI_BRIDGE_OPENCODE_BIN) return { path: process.env.BLUE_AI_BRIDGE_OPENCODE_BIN, source: "override" };
+  const p = onPath("opencode");
+  if (p) return { path: p, source: "path" };
+  const exe = IS_WIN ? "opencode.exe" : "opencode";
+  for (const dir of [path.join(HOME(), ".opencode", "bin"), path.join(HOME(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"]) {
+    const f = path.join(dir, exe);
+    if (fs.existsSync(f)) return { path: f, source: "path" };
+  }
+  return null;
+}
+
 export function appInstalled(name: "ChatGPT" | "Claude"): boolean {
   if (process.env.BLUE_AI_BRIDGE_FAKE_APPS) return process.env.BLUE_AI_BRIDGE_FAKE_APPS.split(",").includes(name);
   if (IS_MAC) return appDirs().some((d) => fs.existsSync(path.join(d, `${name}.app`)));

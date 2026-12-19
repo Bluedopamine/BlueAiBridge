@@ -21,6 +21,18 @@ export interface Config {
   chatgptEffort: string;
   /** Default Claude model for headless reviewers (empty = Claude default). */
   claudeModel: string;
+  /** Default Claude effort for headless reviewers (empty = Claude default). */
+  claudeEffort: string;
+  /** Default OpenCode model ("provider/model", empty = OpenCode's default) and variant / effort. */
+  opencodeModel: string;
+  opencodeEffort: string;
+  /** Who advises a Claude chat / a ChatGPT (Codex) chat when the agent names no one. */
+  claudeAdvisor: "chatgpt" | "claude" | "opencode";
+  codexAdvisor: "chatgpt" | "claude" | "opencode";
+  /** Models each advisor may use (empty = any). The bridge refuses others. */
+  chatgptModels: string[];
+  claudeModels: string[];
+  opencodeModels: string[];
   /** Headless run time limit, seconds. */
   headlessTimeoutSec: number;
   /** How long to keep message history, days. */
@@ -39,6 +51,14 @@ export const DEFAULT_CONFIG: Config = {
   chatgptModel: "",
   chatgptEffort: "",
   claudeModel: "",
+  claudeEffort: "",
+  opencodeModel: "",
+  opencodeEffort: "",
+  claudeAdvisor: "chatgpt",
+  codexAdvisor: "claude",
+  chatgptModels: [],
+  claudeModels: [],
+  opencodeModels: [],
   headlessTimeoutSec: 900,
   retentionDays: 30,
   includeDiff: false,
@@ -49,6 +69,8 @@ const ENUMS: Partial<Record<keyof Config, readonly string[]>> = {
   autoReviews: ["key-moments", "every-turn"],
   openClosedApps: ["ask", "always"],
   readChatsInReviewers: ["deny", "allow"],
+  claudeAdvisor: ["chatgpt", "claude", "opencode"],
+  codexAdvisor: ["chatgpt", "claude", "opencode"],
 };
 
 /** Validate a partial config; returns the clean values and a list of problems. */
@@ -68,6 +90,11 @@ export function validateConfig(input: Record<string, unknown>): { value: Partial
       else if (key === "port" && (n < 1024 || n > 65535)) errors.push("port must be between 1024 and 65535");
       else if (key === "maxRounds" && (n < 1 || n > 100)) errors.push("maxRounds must be between 1 and 100");
       else (value as Record<string, unknown>)[key] = Math.round(n);
+    } else if (Array.isArray(def)) {
+      // a list: an array, or text with one item per comma / line
+      const items = Array.isArray(v) ? v.map((x) => String(x ?? "")) : typeof v === "string" ? v.split(/[,\n]/) : null;
+      if (!items) errors.push(`${k} must be a list of names`);
+      else (value as Record<string, unknown>)[key] = [...new Set(items.map((x) => x.trim()).filter(Boolean))].slice(0, 200);
     } else if (typeof def === "boolean") {
       if (typeof v !== "boolean") errors.push(`${k} must be true or false`);
       else (value as Record<string, unknown>)[key] = v;

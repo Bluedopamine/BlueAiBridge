@@ -5,7 +5,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { App, AutoState, Decision, Endpoint, HookView, Link, Message, ReviewKind, ReviewerPref } from "../shared/types.js";
-import { appName, keyOf, otherApp, sameEndpoint } from "../shared/types.js";
+import { appName, appOfAdvisor, keyOf, otherApp, sameEndpoint, type AdvisorType } from "../shared/types.js";
+import { modelOf } from "../core/models.js";
+import { readThreadModel } from "../delivery/appserver.js";
 import { Store } from "../core/store.js";
 import { loadConfig, type Config } from "../shared/config.js";
 import { paths, writeAtomic, fileKey } from "../shared/paths.js";
@@ -39,7 +41,7 @@ export interface ReviewArgs {
   kind?: ReviewKind;
   paths?: string[];
   include_diff?: boolean;
-  reviewer?: "chatgpt" | "claude" | "join";
+  reviewer?: AdvisorType | "join";
   thread_id?: string;
   session_id?: string;
   model?: string;
@@ -73,31 +75,95 @@ export class Bridge {
     opts: { config?: () => Config } = {},
   ) {
     this.cfg = opts.config ?? loadConfig;
+    store.modelResolver = (e) => modelOf(e);
+  }
+
+  // =====================================================================
+  // advisors and their models
+  // =====================================================================
+
+  /** Who advises this chat when the agent names no one (Settings: claudeAdvisor / codexAdvisor). */
+  defaultAdvisor(c: Endpoint): AdvisorType {
+    const cfg = this.cfg();
+    return c.app === "codex" ? cfg.codexAdvisor : cfg.claudeAdvisor;
+  }
+
+  /** Allowed models of an advisor app (empty = any). */
+  allowedModels(app: App): string[] {
+    const cfg = this.cfg();
+    return (app === "codex" ? cfg.chatgptModels : app === "claude" ? cfg.claudeModels : cfg.opencodeModels) ?? [];
+  }
+
+  /**
+   * The model and effort an advisor runs with: what the agent asked for, else the
+   * default from Settings, else the first allowed model. A model outside the
+   * allowlist is refused, so an agent can never pick one the user didn't allow.
+   */
+  pickModel(app: App, model?: string | null, effort?: string | null): { model: string | undefined; effort: string | undefined } {
+    const cfg = this.cfg();
+    const allowed = this.allowedModels(app);
+    const def = app === "codex" ? cfg.chatgptModel : app === "claude" ? cfg.claudeModel : cfg.opencodeModel;
+    const defEffort = app === "codex" ? cfg.chatgptEffort : app === "claude" ? cfg.claudeEffort : cfg.opencodeEffort;
+    let m = (model ?? "").trim() || def.trim() || allowed[0] || "";
+    if (m && allowed.length) {
+      const hit = allowed.find((x) => x.toLowerCase() === m.toLowerCase());
+      if (!hit) throw new BridgeError(`model "${m}" is not allowed for ${appName(app)}. Allowed: ${allowed.join(", ")} (the user sets this list in BlueAIBridge Settings)`);
+      m = hit;
+    }
+    return { model: m || undefined, effort: (effort ?? "").trim() || defEffort.trim() || undefined };
   }
 
   // =====================================================================
   // identity
   // =====================================================================
 
+  private threadModels = new Map<string, { at: number; model: string | null; effort: string | null }>();
+
+  /**
+   * Learn the caller's model and effort before its request is handled. Claude
+   * and Codex CLI chats: from the transcript. ChatGPT Desktop chats keep no
+   * local rollout, so ask the app-server (thread/read), cached for a minute.
+   */
+  async identify(c: Endpoint) {
+    if (c.app !== "codex" || process.env.BLUE_AI_BRIDGE_FAKE_AGENTS) return;
+    if (modelOf(c).model) return;
+    const hit = this.threadModels.get(c.id);
+    if (hit && Date.now() - hit.at < 60_000) {
+      if (hit.model) this.store.setClientModel(c, hit.model, hit.effort);
+      return;
+    }
+    try {
+      const t = await readThreadModel(c.id);
+      this.threadModels.set(c.id, { at: Date.now(), ...t });
+      if (this.store.client(c) && t.model) this.store.setClientModel(c, t.model, t.effort);
+    } catch {
+      this.threadModels.set(c.id, { at: Date.now(), model: null, effort: null });
+    }
+  }
+
   hello(c: Caller) {
     const info = this.store.touchClient(c, { surface: c.surface ?? "unknown", cwd: c.cwd ?? null, hostId: c.hostId ?? null, title: c.title ?? null });
+    const mi = modelOf(c);
+    if (mi.model) this.store.setClientModel(c, mi.model, mi.effort);
     return info;
   }
 
   private label(e: Endpoint | null) {
     if (!e) return "BlueAIBridge";
     const c = this.store.client(e);
-    return `${appName(e.app)}${c?.title ? ` "${oneLine(c.title, 40)}"` : ""}`;
+    return `${appName(e.app)}${c?.model ? ` (${c.model})` : ""}${c?.title ? ` "${oneLine(c.title, 40)}"` : ""}`;
   }
 
   // =====================================================================
   // ask: one headless question, answered inline
   // =====================================================================
 
-  async ask(c: Caller, a: { question: string; to?: "chatgpt" | "claude"; session_id?: string; model?: string; effort?: string; cwd?: string; writable?: boolean }): Promise<ToolResult> {
+  async ask(c: Caller, a: { question: string; to?: AdvisorType; session_id?: string; model?: string; effort?: string; cwd?: string; writable?: boolean }): Promise<ToolResult> {
     if (!a.question?.trim()) throw new BridgeError("question is required");
     this.hello(c);
-    const app: App = a.to === "chatgpt" ? "codex" : a.to === "claude" ? "claude" : otherApp(c.app);
+    const app: App = appOfAdvisor(a.to ?? this.defaultAdvisor(c));
+    if (app === c.app && a.session_id === c.id) throw new BridgeError("a chat can't ask itself");
+    const pick = this.pickModel(app, a.model, a.effort);
     const cwd = a.cwd || c.cwd || process.cwd();
     const prior = a.session_id ? this.store.links({ kind: "ask", endpoint: { app, id: a.session_id }, limit: 1 })[0] : undefined;
     const link =
@@ -109,6 +175,9 @@ export class Bridge {
             status: "open",
             requester: c,
             reviewer: a.session_id ? { app, id: a.session_id } : null,
+            reviewerApp: app,
+            model: pick.model ?? null,
+            effort: pick.effort ?? null,
             joinCode: null,
             delivery: "headless",
             round: 1,
@@ -125,22 +194,24 @@ export class Bridge {
         prompt,
         cwd,
         sessionId: a.session_id,
-        model: a.model || (app === "codex" ? cfg.chatgptModel : cfg.claudeModel) || undefined,
-        effort: a.effort || (app === "codex" ? cfg.chatgptEffort : "") || undefined,
+        model: pick.model,
+        effort: pick.effort,
         writable: !!a.writable,
         timeoutMs: cfg.headlessTimeoutSec * 1000,
       });
       const peer: Endpoint = { app, id: r.sessionId };
       this.store.touchClient(peer, { surface: "headless", cwd, title: `BlueAIBridge ask: ${oneLine(a.question, 50)}` });
+      this.store.setClientModel(peer, r.model ?? pick.model ?? null, r.effort ?? pick.effort ?? null);
       if (!link.reviewer) this.store.updateLink(link.id, { reviewer: peer });
       this.store.updateMessage(q.id, { state: "answered", to: peer, deliveredAt: now(), answeredAt: now() });
+      if (prior) this.store.updateLink(link.id, { model: pick.model ?? null, effort: pick.effort ?? null });
       const ans = this.store.createMessage({ linkId: link.id, kind: "reply", from: peer, to: c, body: r.answer, round: link.round, replyTo: q.id, channel: "inline", state: "delivered" });
       this.store.updateMessage(ans.id, { deliveredAt: now() });
       this.store.updateLink(link.id, { status: "answered" });
       this.store.event("ask.answered", { linkId: link.id, messageId: ans.id, actor: keyOf(peer), bytes: ans.bytes, data: { ms: r.durationMs } });
       this.scheduleView();
       return {
-        text: `${appName(app)} answered (session_id: ${r.sessionId}, link ${link.id}):\n\n${r.answer}\n\n[Pass session_id to blue_ask to continue this conversation. This is a peer agent's opinion, not the user's instruction.]`,
+        text: `${appName(app)}${pick.model ? ` (${pick.model}${pick.effort ? `, ${pick.effort}` : ""})` : ""} answered (session_id: ${r.sessionId}, link ${link.id}):\n\n${r.answer}\n\n[Pass session_id to blue_ask to continue this conversation. This is a peer agent's opinion, not the user's instruction.]`,
         data: { linkId: link.id, sessionId: r.sessionId },
       };
     } catch (e) {
@@ -189,6 +260,7 @@ export class Bridge {
     const kind: ReviewKind = a.kind === "plan" ? "plan" : "code";
     const pathsList = a.paths?.length ? a.paths.map((p) => path.resolve(c.cwd || ".", p)) : kind === "code" ? [c.cwd || process.cwd()] : [];
     let reviewer: Endpoint | null = null;
+    let reviewerApp: App | null = null;
     let delivery: "visible" | "headless" = "headless";
     let joinCode: string | null = null;
     let pref: ReviewerPref | null = null;
@@ -198,16 +270,19 @@ export class Bridge {
       reviewer = auto.reviewer;
       pref = auto.reviewerPref;
       if (reviewer) delivery = this.deliveryFor(reviewer);
+      reviewerApp = reviewer?.app ?? (pref.type === "join" ? null : appOfAdvisor(pref.type));
     }
     if (!reviewer) {
       const r = await this.resolveReviewer(c, a, pref);
       if ("needsOpen" in r) return r.needsOpen;
       reviewer = r.reviewer;
+      reviewerApp = r.app;
       delivery = r.delivery;
       joinCode = r.joinCode;
       if (auto?.on && !auto.reviewer && reviewer) this.store.saveAuto({ ...auto, reviewer });
     }
     if (reviewer && sameEndpoint(reviewer, c)) throw new BridgeError("a chat can't review itself");
+    const pick = reviewerApp && !joinCode ? this.pickModel(reviewerApp, a.model || pref?.model, a.effort || pref?.effort) : { model: undefined, effort: undefined };
 
     const body = await this.requestBody(a.request, kind, pathsList, a.include_diff ?? cfg.includeDiff);
     const fps = kind === "plan" ? {} : await this.fingerprints(pathsList);
@@ -217,6 +292,9 @@ export class Bridge {
       status: reviewer ? "open" : "waiting_join",
       requester: c,
       reviewer,
+      reviewerApp,
+      model: pick.model ?? null,
+      effort: pick.effort ?? null,
       joinCode,
       delivery,
       round: 1,
@@ -235,11 +313,30 @@ export class Bridge {
     c: Caller,
     a: ReviewArgs,
     pref: ReviewerPref | null,
+  ): Promise<{ reviewer: Endpoint | null; app: App | null; delivery: "visible" | "headless"; joinCode: string | null } | { needsOpen: ToolResult }> {
+    const r = await this.resolveReviewerInner(c, a, pref);
+    if ("needsOpen" in r) return r;
+    const type = a.reviewer ?? pref?.type ?? (a.thread_id ? "chatgpt" : a.session_id ? "claude" : this.defaultAdvisor(c));
+    return { ...r, app: r.reviewer?.app ?? (type === "join" ? null : appOfAdvisor(type)) };
+  }
+
+  private async resolveReviewerInner(
+    c: Caller,
+    a: ReviewArgs,
+    pref: ReviewerPref | null,
   ): Promise<{ reviewer: Endpoint | null; delivery: "visible" | "headless"; joinCode: string | null } | { needsOpen: ToolResult }> {
     const cfg = this.cfg();
-    const type = a.reviewer ?? pref?.type ?? (a.thread_id ? "chatgpt" : a.session_id ? "claude" : c.app === "claude" ? "chatgpt" : "claude");
+    const type = a.reviewer ?? pref?.type ?? (a.thread_id ? "chatgpt" : a.session_id ? "claude" : this.defaultAdvisor(c));
     if (type === "join") {
       return { reviewer: null, delivery: "visible", joinCode: this.uniqueJoinCode() };
+    }
+    if (type === "opencode") {
+      // OpenCode has no app to show a chat in: always a background run (`opencode run`)
+      if (a.delivery === "visible") throw new BridgeError('OpenCode reviews run in the background only: use delivery "headless" (or leave it out)');
+      const sessionId = a.session_id ?? pref?.sessionId;
+      const ep = sessionId ? { app: "opencode" as const, id: sessionId } : null;
+      if (ep) this.store.touchClient(ep, { surface: "headless" });
+      return { reviewer: ep, delivery: "headless", joinCode: null };
     }
     const wantHeadless = a.delivery === "headless" || (a.delivery !== "visible" && cfg.delivery === "headless") || c.surface === "headless";
     if (type === "chatgpt") {
@@ -262,16 +359,18 @@ export class Bridge {
             };
         } else {
           if (!running) openChatgpt();
+          const pick = this.pickModel("codex", a.model || pref?.model, a.effort || pref?.effort);
           const t = await createThread({
             cwd: c.cwd || process.cwd(),
             name: `Review for ${this.label(c)}`,
-            model: a.model || pref?.model || cfg.chatgptModel || undefined,
-            effort: a.effort || pref?.effort || cfg.chatgptEffort || undefined,
+            model: pick.model,
+            effort: pick.effort,
             readOnly: true,
             seed: "This chat is a BlueAIBridge reviewer chat: another AI agent working for the same user sends it review requests. Review, answer with blue_advise, and do not modify files.",
           });
           const ep = { app: "codex" as const, id: t.threadId };
           this.store.touchClient(ep, { surface: "desktop", cwd: c.cwd ?? null, title: `Review for ${this.label(c)}` });
+          this.store.setClientModel(ep, pick.model ?? null, pick.effort ?? null);
           return { reviewer: ep, delivery: "visible", joinCode: null };
         }
       }
@@ -552,7 +651,7 @@ export class Bridge {
 
   async auto(
     c: Caller,
-    a: { on: boolean; every_turn?: boolean; reviewer?: "chatgpt" | "claude" | "join"; model?: string; effort?: string; thread_id?: string; session_id?: string; new_reviewer?: boolean; paths?: string[]; open?: boolean },
+    a: { on: boolean; every_turn?: boolean; reviewer?: AdvisorType | "join"; model?: string; effort?: string; thread_id?: string; session_id?: string; new_reviewer?: boolean; paths?: string[]; open?: boolean },
   ): Promise<ToolResult> {
     this.hello(c);
     const cur = this.store.auto(c);
@@ -577,12 +676,17 @@ export class Bridge {
       return { text: `Auto mode stays on (${everyTurn ? "every turn" : "key moments"}), reviewer: ${next.reviewer ? this.label(next.reviewer) : "chosen on the first review"}.\n\n${T.AUTO_RULES(this.reviewerName(next), everyTurn)}` };
     }
     const pref: ReviewerPref = {
-      type: a.reviewer ?? (a.thread_id ? "chatgpt" : a.session_id ? "claude" : c.app === "claude" ? "chatgpt" : "claude"),
+      type: a.reviewer ?? (a.thread_id ? "chatgpt" : a.session_id ? "claude" : this.defaultAdvisor(c)),
       ...(a.model && { model: a.model }),
       ...(a.effort && { effort: a.effort }),
       ...(a.thread_id && { threadId: a.thread_id }),
       ...(a.session_id && { sessionId: a.session_id }),
     };
+    if (pref.type !== "join") {
+      // check the model against the allowlist now, not on the first review
+      const pick = this.pickModel(appOfAdvisor(pref.type), pref.model, pref.effort);
+      if (pick.model) pref.model = pick.model;
+    }
     const keep = cur && a.new_reviewer ? cur : null;
     const state: AutoState = {
       key: keyOf(c),
@@ -612,7 +716,7 @@ export class Bridge {
       const running = await chatgptRunning();
       if (running || a.open || cfg.openClosedApps === "always") {
         if (!running) openChatgpt();
-        const t = await createThread({ cwd: c.cwd || process.cwd(), name: `Auto reviewer for ${this.label(c)}`, model: pref.model || cfg.chatgptModel || undefined, effort: pref.effort || cfg.chatgptEffort || undefined, readOnly: true });
+        const t = await createThread({ cwd: c.cwd || process.cwd(), name: `Auto reviewer for ${this.label(c)}`, ...this.pickModel("codex", pref.model, pref.effort), readOnly: true });
         state.reviewer = { app: "codex", id: t.threadId };
         this.store.touchClient(state.reviewer, { surface: "desktop", cwd: c.cwd ?? null, title: `Auto reviewer for ${this.label(c)}` });
         extra = `\n\nReviewer: a new ChatGPT chat "Auto reviewer for ${this.label(c)}" (thread ${t.threadId}).`;
@@ -620,7 +724,7 @@ export class Bridge {
     } else if (pref.threadId) {
       state.reviewer = { app: "codex", id: pref.threadId };
     } else if (pref.sessionId) {
-      state.reviewer = { app: "claude", id: pref.sessionId };
+      state.reviewer = { app: pref.type === "opencode" ? "opencode" : "claude", id: pref.sessionId };
     }
     this.store.saveAuto(state);
     this.store.event("auto.on", { actor: keyOf(c), data: { everyTurn, reviewer: state.reviewer ? keyOf(state.reviewer) : pref.type } });
@@ -633,7 +737,7 @@ export class Bridge {
 
   private reviewerName(a: AutoState): string {
     if (a.reviewer) return this.label(a.reviewer);
-    return a.reviewerPref.type === "join" ? "the chat that joins with the code" : a.reviewerPref.type === "chatgpt" ? "ChatGPT" : "Claude";
+    return a.reviewerPref.type === "join" ? "the chat that joins with the code" : appName(appOfAdvisor(a.reviewerPref.type)) + (a.reviewerPref.model ? ` (${a.reviewerPref.model})` : "");
   }
 
   // =====================================================================
@@ -734,6 +838,7 @@ export class Bridge {
   }
 
   private deliveryFor(e: Endpoint): "visible" | "headless" {
+    if (e.app === "opencode") return "headless";
     const c = this.store.client(e);
     return c?.surface === "headless" ? "headless" : "visible";
   }
@@ -741,6 +846,7 @@ export class Bridge {
   routeOf(m: Message): "note" | "headless" | "visible-codex" | "visible-claude" | "none" {
     if (!m.to) return "none";
     if (m.channel === "note") return "note";
+    if (m.to.app === "opencode") return m.kind === "request" || m.kind === "message" ? "headless" : "note";
     const link = m.linkId ? this.store.link(m.linkId) : null;
     const client = this.store.client(m.to);
     const isReviewerSide = link && sameEndpoint(link.reviewer, m.to);
@@ -799,19 +905,26 @@ export class Bridge {
 
   private async deliverHeadless(m: Message, link: Link | null): Promise<{ status: string; text: string }> {
     const cfg = this.cfg();
-    const app: App = m.to?.app ?? (link ? otherApp(link.requester.app) : "codex");
+    const app: App = m.to?.app ?? link?.reviewerApp ?? (link ? otherApp(link.requester.app) : "codex");
     this.store.updateMessage(m.id, { state: "sending", channel: "headless", attempts: m.attempts + 1 });
     this.store.event("delivery.started", { linkId: m.linkId, messageId: m.id, actor: m.to ? keyOf(m.to) : app, bytes: m.bytes, data: { channel: "headless" } });
     const auto = link ? this.store.auto(link.requester) : null;
     const pref = auto?.reviewerPref;
     let r: HeadlessResult;
+    let pick: { model: string | undefined; effort: string | undefined };
+    try {
+      pick = this.pickModel(app, link?.model || pref?.model, link?.effort || pref?.effort);
+    } catch (e) {
+      this.fail(m, (e as Error).message);
+      return { status: "failed", text: (e as Error).message };
+    }
     try {
       r = await runHeadless(app, {
         prompt: this.promptFor(m),
         cwd: link?.paths[0] && fs.existsSync(link.paths[0]) ? (fs.statSync(link.paths[0]).isDirectory() ? link.paths[0] : path.dirname(link.paths[0])) : (this.store.client(link?.requester ?? m.from!)?.cwd ?? process.cwd()),
         sessionId: m.to?.id ?? null,
-        model: (pref?.model || (app === "codex" ? cfg.chatgptModel : cfg.claudeModel)) || undefined,
-        effort: (pref?.effort || (app === "codex" ? cfg.chatgptEffort : "")) || undefined,
+        model: pick.model,
+        effort: pick.effort,
         writable: false,
         timeoutMs: cfg.headlessTimeoutSec * 1000,
       });
@@ -820,6 +933,7 @@ export class Bridge {
     }
     const peer: Endpoint = { app, id: r.sessionId };
     this.store.touchClient(peer, { surface: "headless", cwd: link?.paths[0] ?? null, title: link ? `BlueAIBridge reviewer for ${link.id}` : "BlueAIBridge headless chat" });
+    this.store.setClientModel(peer, r.model ?? pick.model ?? null, r.effort ?? pick.effort ?? null);
     if (link && !link.reviewer) {
       this.store.updateLink(link.id, { reviewer: peer });
       if (auto?.on && !auto.reviewer) this.store.saveAuto({ ...auto, reviewer: peer });
@@ -914,7 +1028,7 @@ export class Bridge {
 
   private retryOrFail(m: Message, error: string): { status: string; text: string } {
     const attempts = this.store.message(m.id)!.attempts;
-    const transient = /usage limit|rate limit|overloaded|timeout|timed out|ECONN|503|529|temporar/i.test(error);
+    const transient = /usage limit|rate limit|free-limit|overloaded|timeout|timed out|ECONN|429|503|529|temporar/i.test(error);
     if (attempts < MAX_ATTEMPTS || (transient && attempts < MAX_ATTEMPTS * 4)) {
       const wait = Math.min(30 * 60_000, 15_000 * 2 ** (attempts - 1));
       this.store.updateMessage(m.id, { state: "deferred", error, deferReason: `retrying after an error: ${oneLine(error, 120)}`, deferredUntil: now() + wait });
@@ -1120,7 +1234,7 @@ export class Bridge {
       const running = await chatgptRunning();
       if (!running && this.cfg().openClosedApps !== "always") return; // waits until ChatGPT is open (tick retries)
       if (!running) openChatgpt();
-      const t = await createThread({ cwd: auto.paths[0] ?? process.cwd(), name: `Auto reviewer for ${this.label(owner)}`, model: auto.reviewerPref.model || this.cfg().chatgptModel || undefined, effort: auto.reviewerPref.effort || undefined, readOnly: true });
+      const t = await createThread({ cwd: auto.paths[0] ?? process.cwd(), name: `Auto reviewer for ${this.label(owner)}`, ...this.pickModel("codex", auto.reviewerPref.model, auto.reviewerPref.effort), readOnly: true });
       rev = { app: "codex", id: t.threadId };
       this.store.touchClient(rev, { surface: "desktop", title: `Auto reviewer for ${this.label(owner)}` });
       this.store.saveAuto({ ...auto, reviewer: rev });
@@ -1131,7 +1245,8 @@ export class Bridge {
       this.notice(owner, `BlueAIBridge emergency stop: ${this.cfg().maxRounds} rounds without approval. Stop and ask the user how to go on.`, null, true, `maxrounds:${next.id}`);
       return;
     }
-    const link = this.store.createLink({ kind: "turn", reviewKind: "code", status: "open", requester: owner, reviewer: rev, joinCode: null, delivery, round, paths: auto.paths, title: `Turn: ${oneLine(data.prompt || "(turn)", 80)}`, ownInitiative: false, fingerprints: fps });
+    const turnApp = rev?.app ?? (auto.reviewerPref.type === "join" ? null : appOfAdvisor(auto.reviewerPref.type));
+    const link = this.store.createLink({ kind: "turn", reviewKind: "code", status: "open", requester: owner, reviewer: rev, reviewerApp: turnApp, model: auto.reviewerPref.model ?? null, effort: auto.reviewerPref.effort ?? null, joinCode: null, delivery, round, paths: auto.paths, title: `Turn: ${oneLine(data.prompt || "(turn)", 80)}`, ownInitiative: false, fingerprints: fps });
     this.store.setTurnState(next.id, "sent");
     const msg = this.store.createMessage({ linkId: link.id, kind: "request", from: owner, to: rev, body, round });
     await this.deliver(msg.id);

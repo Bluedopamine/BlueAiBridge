@@ -131,6 +131,20 @@ export async function withServer<T>(fn: (s: AppServer) => Promise<T>, deadlineMs
   }
 }
 
+/** A thread's current model and reasoning effort (thread/read, metadata only). */
+export async function readThreadModel(threadId: string, timeoutMs = 6000): Promise<{ model: string | null; effort: string | null }> {
+  return withServer(async (s) => {
+    type T = { model?: string | null; reasoningEffort?: string | null };
+    // a loaded thread answers thread/read; otherwise its persisted metadata is in thread/list
+    let t: T | undefined = await s
+      .rpc("thread/read", { threadId, includeTurns: false }, timeoutMs)
+      .then((r) => (r as { thread?: T }).thread)
+      .catch(() => undefined);
+    if (!t?.model) t = await s.rpc("thread/list", { includedThreadIds: [threadId], limit: 1 }, timeoutMs).then((r) => (r as { data?: T[] }).data?.[0] ?? t);
+    return { model: t?.model ?? null, effort: t?.reasoningEffort ?? null };
+  }, timeoutMs);
+}
+
 // ---------- models ----------
 
 export interface CodexModel {

@@ -243,12 +243,37 @@ function installClaude(action: "install" | "uninstall"): StepResult {
   };
 }
 
+/**
+ * Remove the bridge's MCP table wherever it is, also outside the managed
+ * markers: ChatGPT may rewrite config.toml, which moves tables and drops
+ * comments, and a second copy of the table makes the whole file invalid
+ * ("duplicate key"). Orphan marker lines go too.
+ */
+export function stripCodexTable(text: string): string {
+  const head = `[mcp_servers.${CODEX_NAME}]`;
+  const sub = `[mcp_servers.${CODEX_NAME}.`;
+  const out: string[] = [];
+  let skipping = false;
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (t.startsWith(BEGIN.slice(0, 22)) || t === END) {
+      skipping = false;
+      continue;
+    }
+    const bare = t.replace(/\s*#.*$/, "");
+    if (t.startsWith("[")) skipping = bare === head || bare.startsWith(sub);
+    if (!skipping) out.push(line);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
 function installCodex(action: "install" | "uninstall"): StepResult {
   const cfgFile = path.join(paths.codexHome(), "config.toml");
   let text = fs.existsSync(cfgFile) ? fs.readFileSync(cfgFile, "utf8") : "";
   backup(cfgFile);
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   text = text.replace(new RegExp(`\\n*${esc(BEGIN.slice(0, 22))}[^\\n]*\\n[\\s\\S]*?${esc(END)}\\n?`, "g"), "\n");
+  text = stripCodexTable(text);
   if (action === "install") {
     const lit = (s: string) => `'${s}'`; // TOML literal strings: no escaping
     text =

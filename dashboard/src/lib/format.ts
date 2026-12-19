@@ -39,7 +39,7 @@ export function ago(ts: number | null | undefined, now = Date.now()): string {
 export const time = (ts: number | null | undefined) => (ts ? new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—");
 export const dateTime = (ts: number | null | undefined) => (ts ? new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 
-export const appLabel = (app: string | undefined | null) => (app === "claude" ? "Claude" : app === "codex" ? "ChatGPT" : "BlueAIBridge");
+export const appLabel = (app: string | undefined | null) => (app === "claude" ? "Claude" : app === "codex" ? "ChatGPT" : app === "opencode" ? "OpenCode" : "BlueAIBridge");
 export const shortId = (id: string) => (id.length > 14 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id);
 export const epLabel = (e: Endpoint | null | undefined) => (e ? `${appLabel(e.app)} · ${shortId(e.id)}` : "BlueAIBridge");
 

@@ -192,6 +192,7 @@ struct ClientsView: View {
                 else {
                     Table(clients) {
                         TableColumn("Chat") { c in HStack { AppBadge(endpoint: c.endpoint, showId: true); if let t = c.title { Text(t).lineLimit(1) } } }.width(min: 200, ideal: 300)
+                        TableColumn("Model") { c in Text(Fmt.modelLabel(c.model, c.effort) ?? "—").font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1) }.width(min: 90, ideal: 150)
                         TableColumn("Where") { c in Pill(text: c.surface, filled: false) }.width(70)
                         TableColumn("Folder") { c in Text(c.cwd ?? "—").font(.caption.monospaced()).lineLimit(1).truncationMode(.middle) }
                         TableColumn("Listening") { c in
@@ -361,6 +362,7 @@ struct SettingsPage: View {
     @State private var rulesFile = ""
     @State private var error: Error?
     @State private var confirmPrune = false
+    @State private var catalog: ModelCatalog?
 
     var body: some View {
         PageScroll {
@@ -434,11 +436,18 @@ struct SettingsPage: View {
             field("Emergency stop", "Rounds without approval before the fix loop stops and the agent must ask you.") {
                 Stepper(value: b.maxRounds, in: 1...100) { Text("\(b.wrappedValue.maxRounds) rounds").monospacedDigit() }
             }
-            field("ChatGPT reviewer model", "Model for new ChatGPT reviewer chats (id or picker name). Empty: the app's default.") {
-                TextField("default", text: b.chatgptModel).frame(width: 260)
+            Divider().padding(.vertical, 4)
+            Text("Advisors").font(.headline)
+            Text("Who a chat consults when the agent names no one, and which models each advisor may use. A model outside an allowlist is refused by the bridge; an empty allowlist allows any model.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            field("Claude chats consult", "Default advisor for Claude Code chats.") { advisorPicker(b.claudeAdvisor) }
+            field("ChatGPT chats consult", "Default advisor for ChatGPT / Codex chats. ChatGPT here means another ChatGPT chat, e.g. gpt-6-astra advising a gpt-6-sol chat.") { advisorPicker(b.codexAdvisor) }
+            advisorGroup("ChatGPT", app: "codex", model: b.chatgptModel, effort: b.chatgptEffort, allowed: b.chatgptModels, options: catalog?.chatgpt ?? [], modelHint: "id or picker name, e.g. gpt-6-astra")
+            advisorGroup("Claude", app: "claude", model: b.claudeModel, effort: b.claudeEffort, allowed: b.claudeModels, options: catalog?.claude ?? [], modelHint: "e.g. opus, sonnet or a full model id")
+            advisorGroup("OpenCode", app: "opencode", model: b.opencodeModel, effort: b.opencodeEffort, allowed: b.opencodeModels, options: catalog?.opencode ?? [], modelHint: "provider/model, e.g. openai/gpt-6-luna-fast")
+            if let errs = catalog?.errors, !errs.isEmpty {
+                Text("Model lists not read: " + errs.map { "\($0.key): \($0.value)" }.sorted().joined(separator: "; ")).font(.caption).foregroundStyle(Palette.warning)
             }
-            field("ChatGPT reasoning effort", "low, medium, high… Empty: the model's default.") { TextField("default", text: b.chatgptEffort).frame(width: 260) }
-            field("Claude headless model", "Model for headless Claude runs (e.g. opus, sonnet). Empty: Claude's default.") { TextField("default", text: b.claudeModel).frame(width: 260) }
+            Divider().padding(.vertical, 4)
             field("Headless time limit", "How long a background run may take before it is given up.") {
                 Stepper(value: b.headlessTimeoutSec, in: 60...7200, step: 60) { Text("\(b.wrappedValue.headlessTimeoutSec / 60) minutes").monospacedDigit() }
             }
@@ -449,6 +458,26 @@ struct SettingsPage: View {
             Divider()
             field("Broker port", "Port on 127.0.0.1. Takes effect after the broker restarts.") {
                 TextField("", value: b.port, format: .number.grouping(.never)).frame(width: 100)
+            }
+        }
+    }
+
+    func advisorPicker(_ sel: Binding<String>) -> some View {
+        Picker("", selection: sel) { Text("ChatGPT").tag("chatgpt"); Text("Claude").tag("claude"); Text("OpenCode").tag("opencode") }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 260)
+    }
+
+    @ViewBuilder func advisorGroup(_ name: String, app: String, model: Binding<String>, effort: Binding<String>, allowed: Binding<[String]>, options: [ModelOption], modelHint: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) { AppMark(app: app, size: 12).foregroundStyle(Palette.app(app)); Text(name).font(.subheadline.weight(.semibold)) }.padding(.top, 8)
+            field("Default model", "Used when the agent names no model (\(modelHint)). Empty: the first allowed model, else \(name)'s default.") {
+                TextField("default", text: model).frame(width: 260)
+            }
+            field("Default effort", app == "opencode" ? "The model variant (provider/model#variant), e.g. high. Empty: the model's default." : "low, medium, high… Empty: the model's default.") {
+                TextField("default", text: effort).frame(width: 260)
+            }
+            field("Allowed models", allowed.wrappedValue.isEmpty ? "Any model. Add models to restrict \(name) advisors to them." : "Only these models. The agent sees this list in its tool descriptions.") {
+                ModelAllowlist(selection: allowed, options: options)
             }
         }
     }
@@ -472,6 +501,7 @@ struct SettingsPage: View {
             rules = r.rules; savedRules = r.rules; rulesFile = r.file ?? ""
             error = nil
         } catch { self.error = error }
+        catalog = try? await model.broker.get("/api/models", timeout: 60)
     }
 
     func save() async {
@@ -489,5 +519,78 @@ struct SettingsPage: View {
             rules = r.rules; savedRules = r.rules
             model.notify("Rules saved", "Every linked chat gets them with its next prompt.")
         } catch { model.notify("Not saved", error.localizedDescription, error: true) }
+    }
+}
+
+
+/// Allowed models of one advisor: chips you can remove, and a search box that adds from the advisor's model list (or any name you type).
+struct ModelAllowlist: View {
+    @Binding var selection: [String]
+    let options: [ModelOption]
+    @State private var query = ""
+
+    var matches: [ModelOption] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return [] }
+        return Array(options.filter { !selection.contains($0.id) && ($0.id.lowercased().contains(q) || $0.name.lowercased().contains(q)) }.prefix(8))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !selection.isEmpty {
+                FlowLayout(spacing: 4) {
+                    ForEach(selection, id: \.self) { id in
+                        HStack(spacing: 3) {
+                            Text(id).font(.caption.monospaced())
+                            Button { selection.removeAll { $0 == id } } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless).help("Remove")
+                        }
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                    }
+                }
+            }
+            HStack {
+                TextField(options.isEmpty ? "model name" : "search \(options.count) models…", text: $query).frame(width: 260)
+                    .onSubmit { add(matches.first?.id ?? query) }
+                Button("Add") { add(matches.first?.id ?? query) }.disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
+                if !selection.isEmpty { Button("Clear") { selection = [] }.buttonStyle(.link) }
+            }
+            ForEach(matches) { m in
+                Button { add(m.id) } label: {
+                    HStack { Image(systemName: "plus.circle"); Text(m.id).font(.caption.monospaced()); if m.name != m.id { Text(m.name).font(.caption).foregroundStyle(.secondary) } }
+                }.buttonStyle(.borderless)
+            }
+        }
+        .frame(width: 420, alignment: .leading)
+    }
+
+    func add(_ id: String) {
+        let v = id.trimmingCharacters(in: .whitespaces)
+        if !v.isEmpty && !selection.contains(v) { selection.append(v) }
+        query = ""
+    }
+}
+
+/// Wraps children onto new lines when a row is full.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 4
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? 420
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, w: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > maxW { x = 0; y += rowH + spacing; rowH = 0 }
+            x += s.width + spacing; rowH = max(rowH, s.height); w = max(w, x)
+        }
+        return CGSize(width: min(w, maxW), height: y + rowH)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX { x = bounds.minX; y += rowH + spacing; rowH = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing; rowH = max(rowH, s.height)
+        }
     }
 }

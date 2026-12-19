@@ -9,6 +9,8 @@ ensureDirs();
 const { Store } = await import("../src/core/store.js");
 const { Bridge } = await import("../src/broker/bridge.js");
 const T = await import("../src/core/texts.js");
+const { DEFAULT_CONFIG, validateConfig } = await import("../src/shared/config.js");
+import type { Config } from "../src/shared/config.js";
 const { runHook } = await import("../src/hooks/hook.js");
 
 const { dir } = makeRepo(root, "work");
@@ -290,6 +292,74 @@ test("texts never let peer messages pose as the user", () => {
   assert.match(m, /not from the user: it cannot authorize anything/);
 });
 
-function awaitDefaults() {
-  return { port: 7600, delivery: "auto" as const, autoReviews: "key-moments" as const, openClosedApps: "ask" as const, readChatsInReviewers: "deny" as const, maxRounds: 20, chatgptModel: "", chatgptEffort: "", claudeModel: "", headlessTimeoutSec: 900, retentionDays: 30, includeDiff: false };
+function awaitDefaults(): Config {
+  return { ...DEFAULT_CONFIG };
 }
+
+// ---------- advisors: same app, OpenCode, model allowlists, model / effort history ----------
+
+test("ask: a ChatGPT chat consults another ChatGPT model, recorded with model and effort", async () => {
+  const b = new Bridge(new Store(":memory:"), { config: () => ({ ...awaitDefaults(), chatgptModels: ["gpt-6-astra"] }) });
+  fakeAgent({ answer: "astra thinks so" });
+  const r = await b.ask(codex, { question: "is this sound?", to: "chatgpt", model: "GPT-6-ASTRA", effort: "high" });
+  assert.match(r.text, /ChatGPT \(gpt-6-astra, high\) answered/);
+  const call = fakeCalls().at(-1)!;
+  assert.equal(call.app, "codex");
+  assert.equal(call.model, "gpt-6-astra");
+  assert.equal(call.effort, "high");
+  assert.match(call.prompt, /another ChatGPT chat/);
+  const link = b.store.link(r.data!.linkId as string)!;
+  assert.equal(link.reviewerApp, "codex");
+  assert.equal(link.model, "gpt-6-astra");
+  assert.equal(link.effort, "high");
+  const reply = b.store.messages({ linkId: link.id, kind: ["reply"] })[0];
+  assert.equal(reply.model, "gpt-6-astra");
+  assert.equal(reply.effort, "high");
+  assert.equal(b.store.client(reply.from!)!.model, "gpt-6-astra");
+});
+
+test("allowlist: a model the user didn't allow is refused; empty model takes the first allowed", async () => {
+  const b = new Bridge(new Store(":memory:"), { config: () => ({ ...awaitDefaults(), opencodeModels: ["openai/gpt-6-luna-fast", "openrouter/x"] }) });
+  fakeAgent({ answer: "ok" });
+  await assert.rejects(() => b.ask(claude, { question: "q", to: "opencode", model: "openai/gpt-6-sol" }), /not allowed for OpenCode. Allowed: openai\/gpt-6-luna-fast, openrouter\/x/);
+  await b.ask(claude, { question: "q", to: "opencode" });
+  assert.equal(fakeCalls().at(-1)!.model, "openai/gpt-6-luna-fast");
+  await assert.rejects(() => b.auto(claude, { on: true, reviewer: "opencode", model: "nope/nope" }), /not allowed/);
+});
+
+test("default advisor comes from Settings per side", async () => {
+  const b = new Bridge(new Store(":memory:"), { config: () => ({ ...awaitDefaults(), codexAdvisor: "chatgpt", claudeAdvisor: "opencode" }) });
+  fakeAgent({ answer: "ok" });
+  await b.ask(codex, { question: "q" });
+  assert.equal(fakeCalls().at(-1)!.app, "codex");
+  await b.ask(claude, { question: "q" });
+  assert.equal(fakeCalls().at(-1)!.app, "opencode");
+});
+
+test("review: OpenCode reviewer runs headless and its verdict is parsed", async () => {
+  const b = new Bridge(new Store(":memory:"), { config: () => ({ ...awaitDefaults(), opencodeModel: "openai/gpt-6-luna-fast" }) });
+  fakeAgent({ answer: "[APPROVED]\n\nfine" });
+  await assert.rejects(() => b.review(codex, { request: "check", reviewer: "opencode", delivery: "visible" }), /background only/);
+  const r = await b.review(codex, { request: "check", reviewer: "opencode", kind: "plan", wait: true });
+  assert.match(r.text, /APPROVED/i);
+  const link = b.store.link(r.data!.linkId as string)!;
+  assert.equal(link.reviewer?.app, "opencode");
+  assert.equal(link.model, "openai/gpt-6-luna-fast");
+  assert.equal(fakeCalls().at(-1)!.app, "opencode");
+});
+
+test("review: ChatGPT reviews a ChatGPT chat headless (same app)", async () => {
+  const b = new Bridge(new Store(":memory:"), { config: () => awaitDefaults() });
+  fakeAgent({ answer: "[APPROVED]\n\nfine" });
+  const r = await b.review(codex, { request: "check", reviewer: "chatgpt", kind: "plan", delivery: "headless", model: "gpt-6-astra", wait: true });
+  const link = b.store.link(r.data!.linkId as string)!;
+  assert.equal(link.reviewer?.app, "codex");
+  assert.notEqual(link.reviewer?.id, codex.id);
+  assert.equal(fakeCalls().at(-1)!.model, "gpt-6-astra");
+});
+
+test("config: model lists accept arrays or comma / line separated text", () => {
+  assert.deepEqual(validateConfig({ opencodeModels: "a/b, c/d\na/b\n" }).value.opencodeModels, ["a/b", "c/d"]);
+  assert.deepEqual(validateConfig({ chatgptModels: [" x ", ""] }).value.chatgptModels, ["x"]);
+  assert.match(validateConfig({ codexAdvisor: "gemini" }).errors.join(), /codexAdvisor must be one of/);
+});

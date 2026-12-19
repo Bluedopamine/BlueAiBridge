@@ -52,7 +52,7 @@ export function fakeAgent(cfg: { answer?: string; fail?: string }) {
   fs.writeFileSync(path.join(dir, "fake-agent.json"), JSON.stringify(cfg));
 }
 
-export function fakeCalls(): { app: string; prompt: string; sessionId?: string | null }[] {
+export function fakeCalls(): { app: string; prompt: string; sessionId?: string | null; model?: string; effort?: string }[] {
   try {
     return fs
       .readFileSync(path.join(process.env.BLUE_AI_BRIDGE_HOME!, "data", "fake-agent-calls.jsonl"), "utf8")

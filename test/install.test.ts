@@ -5,7 +5,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { setupEnv } from "./helpers.js";
 const { env } = setupEnv();
-const { runInstall, installStatus, runtimeCli } = await import("../src/install/installer.js");
+const { runInstall, installStatus, runtimeCli, stripCodexTable } = await import("../src/install/installer.js");
 
 const claudeSettings = path.join(env.CLAUDE_CONFIG_DIR, "settings.json");
 const claudeJson = path.join(env.BLUE_AI_BRIDGE_USER_HOME, ".claude.json");
@@ -109,4 +109,32 @@ test("a broken settings file is refused, not overwritten", async () => {
   assert.equal(step.ok, false);
   assert.match(step.message, /not valid JSON/);
   assert.equal(fs.readFileSync(claudeSettings, "utf8"), "{ not json");
+});
+
+test("a bridge table ChatGPT moved out of the markers is replaced, not duplicated", async () => {
+  const moved = [
+    'model = "gpt-6"',
+    "",
+    "[mcp_servers.blue_ai_bridge]",
+    'command = "node"',
+    "tool_timeout_sec = 1800.0",
+    "",
+    "[mcp_servers.other]",
+    'command = "x"',
+    "",
+    '[projects."/a"]',
+    'trust_level = "trusted"',
+    "# <<< blue-ai-bridge",
+    "",
+  ].join("\n");
+  const out = stripCodexTable(moved);
+  assert.ok(!out.includes("blue_ai_bridge"));
+  assert.ok(!out.includes("<<< blue-ai-bridge"));
+  assert.ok(out.includes("[mcp_servers.other]") && out.includes('trust_level = "trusted"') && out.includes('model = "gpt-6"'));
+  fs.mkdirSync(path.dirname(toml), { recursive: true });
+  fs.writeFileSync(toml, moved);
+  await runInstall("install", "codex");
+  const text = fs.readFileSync(toml, "utf8");
+  assert.equal(text.match(/^\[mcp_servers\.blue_ai_bridge\]/gm)?.length, 1);
+  assert.ok(text.includes("[mcp_servers.other]"));
 });

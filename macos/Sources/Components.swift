@@ -20,7 +20,8 @@ enum Palette {
     static let claude = dyn(0xC15F3C, 0xE48A66)
     static let gpt = dyn(0x0F766E, 0x3CC2B1)
     static let brand = dyn(0x2563EB, 0x4F8DF5)
-    static func app(_ a: String?) -> Color { a == "claude" ? claude : a == "codex" ? gpt : brand }
+    static let opencode = dyn(0x6D28D9, 0xA78BFA)
+    static func app(_ a: String?) -> Color { a == "claude" ? claude : a == "codex" ? gpt : a == "opencode" ? opencode : brand }
 }
 
 extension NSColor {
@@ -58,7 +59,12 @@ enum Fmt {
     static func time(_ ms: Double?) -> String { date(ms)?.formatted(date: .omitted, time: .standard) ?? "—" }
     static func dateTime(_ ms: Double?) -> String { date(ms)?.formatted(date: .abbreviated, time: .shortened) ?? "—" }
     static func shortId(_ id: String) -> String { id.count > 14 ? "\(id.prefix(8))…\(id.suffix(4))" : id }
-    static func appName(_ a: String?) -> String { a == "claude" ? "Claude" : a == "codex" ? "ChatGPT" : "BlueAIBridge" }
+    static func appName(_ a: String?) -> String { a == "claude" ? "Claude" : a == "codex" ? "ChatGPT" : a == "opencode" ? "OpenCode" : "BlueAIBridge" }
+    /// "gpt-6-astra · high", or nil when neither is known.
+    static func modelLabel(_ model: String?, _ effort: String?) -> String? {
+        let parts = [model, effort].compactMap { $0?.isEmpty == false ? $0 : nil }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
     static func kindLabel(_ k: String) -> String { ["review": "Review", "auto": "Auto mode", "ask": "Question", "turn": "Turn review"][k] ?? k }
     static func channelLabel(_ c: String) -> String {
         switch c {
@@ -93,11 +99,14 @@ struct Pill: View {
 struct AppBadge: View {
     let endpoint: Endpoint?
     var showId = false
+    var model: String? = nil
+    var effort: String? = nil
     var body: some View {
         if let e = endpoint {
             HStack(spacing: 4) {
                 AppMark(app: e.app, size: 10)
                 Text(e.appName).font(.caption.weight(.semibold))
+                if let m = Fmt.modelLabel(model, effort) { Text(m).font(.caption.monospaced()) }
                 if showId { Text(Fmt.shortId(e.id)).font(.caption.monospaced()).opacity(0.75) }
             }
             .padding(.horizontal, 7).padding(.vertical, 2.5)
@@ -114,7 +123,7 @@ struct AppMark: View {
     let app: String
     var size: CGFloat = 14
     var body: some View {
-        Image(systemName: app == "claude" ? "asterisk" : app == "codex" ? "circle.hexagongrid" : "point.3.connected.trianglepath.dotted")
+        Image(systemName: app == "claude" ? "asterisk" : app == "codex" ? "circle.hexagongrid" : app == "opencode" ? "chevron.left.forwardslash.chevron.right" : "point.3.connected.trianglepath.dotted")
             .font(.system(size: size, weight: .bold))
     }
 }
@@ -125,6 +134,7 @@ struct Avatar: View {
     var body: some View {
         let grad: [Color] = app == "claude" ? [Color(nsColor: NSColor(hex: 0xD97757)), Color(nsColor: NSColor(hex: 0xB4532F))]
             : app == "codex" ? [Color(nsColor: NSColor(hex: 0x10A37F)), Color(nsColor: NSColor(hex: 0x0B6E57))]
+            : app == "opencode" ? [Color(nsColor: NSColor(hex: 0x7C3AED)), Color(nsColor: NSColor(hex: 0x4C1D95))]
             : [Color(nsColor: NSColor(hex: 0x3B82F6)), Color(nsColor: NSColor(hex: 0x1D4ED8))]
         RoundedRectangle(cornerRadius: size * 0.28)
             .fill(LinearGradient(colors: grad, startPoint: .topLeading, endPoint: .bottomTrailing))

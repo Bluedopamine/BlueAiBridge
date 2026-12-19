@@ -110,7 +110,7 @@ export interface Check {
   fix?: string;
 }
 export interface ChatSummary {
-  app: "claude" | "codex";
+  app: "claude" | "codex" | "opencode";
   id: string;
   title: string;
   cwd: string | null;
@@ -118,7 +118,7 @@ export interface ChatSummary {
   size: number;
 }
 export interface ChatPage {
-  app: "claude" | "codex";
+  app: "claude" | "codex" | "opencode";
   id: string;
   title: string;
   cwd: string | null;

@@ -140,11 +140,11 @@ struct LinkDetailView: View {
             }
             Text(l.title.isEmpty ? "(untitled)" : l.title).font(.title3.weight(.semibold)).lineLimit(2).textSelection(.enabled)
             HStack(spacing: 6) {
-                AppBadge(endpoint: l.requester, showId: true)
+                AppBadge(endpoint: l.requester, showId: true, model: l.requesterModel, effort: l.requesterEffort)
                 if let t = d.requester?.title { Text("“\(t.prefix(40))”").font(.caption).foregroundStyle(.secondary) }
                 Text("asked").font(.caption).foregroundStyle(.secondary)
                 Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary)
-                if let r = l.reviewer { AppBadge(endpoint: r, showId: true) } else { Pill(text: l.joinCode.map { "waiting for code \($0)" } ?? "reviewer created on first delivery", color: Palette.warning) }
+                if let r = l.reviewer { AppBadge(endpoint: r, showId: true, model: l.reviewerModel, effort: l.reviewerEffort) } else if l.joinCode == nil, let app = l.reviewerApp { AppBadge(endpoint: Endpoint(app: app, id: "new"), model: l.model, effort: l.effort) } else { Pill(text: l.joinCode.map { "waiting for code \($0)" } ?? "reviewer created on first delivery", color: Palette.warning) }
                 Spacer()
                 Text("\(d.messages.count) messages · \(Fmt.bytes(d.messages.reduce(0) { $0 + $1.bytes })) · started \(Fmt.dateTime(l.createdAt))").font(.caption).foregroundStyle(.secondary)
             }
@@ -158,7 +158,10 @@ struct LinkDetailView: View {
             row("Link", l.id)
             row("Kind", "\(Fmt.kindLabel(l.kind))\(l.reviewKind.map { " (\($0))" } ?? "")\(l.ownInitiative ? " · agent's own initiative" : "")")
             row("Requester", "\(l.requester.key)\(d.requester.map { " · \($0.surface)" } ?? "")")
+            row("Requester model", Fmt.modelLabel(l.requesterModel, l.requesterEffort) ?? "unknown")
             row("Reviewer", l.reviewer.map { "\($0.key)\(d.reviewer.map { " · \($0.surface)" } ?? "")" } ?? "—")
+            row("Reviewer model", Fmt.modelLabel(l.reviewerModel, l.reviewerEffort) ?? "app default")
+            if l.model != nil || l.effort != nil { row("Asked for", Fmt.modelLabel(l.model, l.effort) ?? "—") }
             row("Delivery", l.delivery)
             GridRow {
                 Text("Paths").foregroundStyle(.secondary)
@@ -221,6 +224,7 @@ struct MessageBubble: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text(Fmt.appName(m.from?.app)).font(.callout.weight(.semibold))
+                if let ml = Fmt.modelLabel(m.model, m.effort) { Pill(text: ml, color: Palette.app(m.from?.app)).help("Model · reasoning effort when this was written") }
                 Text(label).font(.caption).foregroundStyle(.secondary)
                 Text(m.id).font(.caption.monospaced()).foregroundStyle(.secondary)
                 if m.round > 1 { Text("round \(m.round)").font(.caption).foregroundStyle(.secondary) }

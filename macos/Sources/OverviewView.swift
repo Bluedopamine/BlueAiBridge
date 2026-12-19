@@ -322,9 +322,9 @@ struct LinkRow: View {
             }
             Text(link.title.isEmpty ? "(untitled)" : link.title).font(.callout.weight(.semibold)).lineLimit(1)
             HStack(spacing: 5) {
-                AppBadge(endpoint: link.requester)
+                AppBadge(endpoint: link.requester, model: link.requesterModel, effort: link.requesterEffort)
                 Image(systemName: "arrow.right").font(.caption2).foregroundStyle(.secondary)
-                if let r = link.reviewer { AppBadge(endpoint: r) } else { Pill(text: link.joinCode.map { "code \($0)" } ?? "pending", color: Palette.warning) }
+                if let r = link.reviewer { AppBadge(endpoint: r, model: link.reviewerModel, effort: link.reviewerEffort) } else if link.joinCode == nil, let app = link.reviewerApp { AppBadge(endpoint: Endpoint(app: app, id: "new"), model: link.model, effort: link.effort) } else { Pill(text: link.joinCode.map { "code \($0)" } ?? "pending", color: Palette.warning) }
                 Spacer()
                 if let d = link.lastMessage?.decision { DecisionBadge(decision: d.decision) } else { StateBadge(state: link.status) }
             }

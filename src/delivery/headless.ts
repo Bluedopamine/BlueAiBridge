@@ -5,7 +5,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { childEnv, locateClaude, locateCodex } from "../shared/platform.js";
+import { childEnv, locateClaude, locateCodex, locateOpencode } from "../shared/platform.js";
 import { paths } from "../shared/paths.js";
 import { codexHasBridge } from "./appserver.js";
 import { lastLines, run } from "../shared/util.js";
@@ -15,6 +15,9 @@ export interface HeadlessResult {
   answer: string;
   sessionId: string;
   durationMs: number;
+  /** Model / effort the run used, when the CLI reports them. */
+  model?: string | null;
+  effort?: string | null;
 }
 
 export interface HeadlessOptions {
@@ -70,6 +73,7 @@ export async function runClaude(o: HeadlessOptions): Promise<HeadlessResult> {
   if (o.writable) args.push("--permission-mode", "acceptEdits");
   else args.push("--allowedTools", ...READ_ONLY_TOOLS, "--disallowedTools", "Edit", "Write", "NotebookEdit");
   if (o.model) args.push("--model", o.model);
+  if (o.effort) args.push("--effort", o.effort);
   if (o.sessionId) args.push("--resume", o.sessionId);
   const t0 = Date.now();
   const r = await run(bin.path, args, { cwd: o.cwd, env: childEnv(), input: o.prompt, timeoutMs: o.timeoutMs });
@@ -84,7 +88,56 @@ export async function runClaude(o: HeadlessOptions): Promise<HeadlessResult> {
   return { answer: res.result, sessionId: res.session_id, durationMs: Date.now() - t0 };
 }
 
-export const runHeadless = (app: App, o: HeadlessOptions) => (app === "codex" ? runCodex(o) : runClaude(o));
+// OpenCode: `opencode run --format json` on a private server (--standalone), so
+// the permissions below apply even when OpenCode's background service runs.
+// Read-only by default: no edits, only read-only git commands in the shell.
+const OPENCODE_READ_ONLY = {
+  edit: "deny",
+  write: "deny",
+  patch: "deny",
+  webfetch: "deny",
+  shell: { "*": "deny", "git diff*": "allow", "git log*": "allow", "git show*": "allow", "git status*": "allow", "ls*": "allow" },
+  bash: { "*": "deny", "git diff*": "allow", "git log*": "allow", "git show*": "allow", "git status*": "allow", "ls*": "allow" },
+};
+
+export async function runOpencode(o: HeadlessOptions): Promise<HeadlessResult> {
+  const fake = fakeRun("opencode", o);
+  if (fake) return fake;
+  const bin = locateOpencode();
+  if (!bin) throw new Error("opencode CLI not found: install OpenCode (or set BLUE_AI_BRIDGE_OPENCODE_BIN)");
+  const args = ["run", "--standalone", "--format", "json"];
+  if (o.sessionId) args.push("--session", o.sessionId);
+  else args.push("--title", "BlueAIBridge advisor");
+  // the effort is OpenCode's model variant: provider/model#variant
+  if (o.model) args.push("--model", o.effort && !o.model.includes("#") ? `${o.model}#${o.effort}` : o.model);
+  if (o.writable) args.push("--auto");
+  // no "ask" rules: a background run can't answer a permission prompt; MCP servers off so the bridge can't loop
+  const config = { permission: o.writable ? { webfetch: "deny" } : OPENCODE_READ_ONLY, mcp: {} };
+  const t0 = Date.now();
+  const r = await run(bin.path, args, { cwd: o.cwd, env: childEnv({ OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }), input: o.prompt, timeoutMs: o.timeoutMs });
+  if (r.timedOut) throw new Error(`OpenCode gave no answer within ${Math.round(o.timeoutMs / 1000)} s`);
+  let sessionId = o.sessionId ?? null;
+  const texts: { messageId: string; text: string }[] = [];
+  const errors: string[] = [];
+  for (const line of r.stdout.split("\n")) {
+    let ev: { type?: string; sessionID?: string; part?: { messageID?: string; text?: string }; error?: { type?: string; message?: string; retryAfterMs?: number } };
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (ev.sessionID) sessionId = sessionId ?? ev.sessionID;
+    if (ev.type === "text" && ev.part?.text) texts.push({ messageId: ev.part.messageID ?? "", text: ev.part.text });
+    if (ev.type === "error") errors.push(`${ev.error?.type ?? "error"}: ${ev.error?.message ?? JSON.stringify(ev.error)}${ev.error?.type?.includes("limit") ? " (usage limit)" : ""}`);
+  }
+  // the final answer: the text of the last assistant message
+  const lastId = texts.at(-1)?.messageId;
+  const answer = texts.filter((t) => t.messageId === lastId).map((t) => t.text).join("\n").trim();
+  if (!answer || !sessionId) throw new Error(`OpenCode gave no answer (exit ${r.code}). ${errors.join(" ")} ${lastLines(r.stderr)}`.trim());
+  return { answer, sessionId, durationMs: Date.now() - t0, model: o.model ?? null, effort: o.effort ?? null };
+}
+
+export const runHeadless = (app: App, o: HeadlessOptions) => (app === "codex" ? runCodex(o) : app === "opencode" ? runOpencode(o) : runClaude(o));
 
 /**
  * Tests replace both CLIs with BLUE_AI_BRIDGE_FAKE_AGENTS=1: the answer comes

@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import type { App, AutoState, HookView } from "../shared/types.js";
+import { appName } from "../shared/types.js";
 import { paths, readJson, writeAtomic, fileKey, ensureDirs } from "../shared/paths.js";
 import { rulesBlock } from "../shared/config.js";
 import * as T from "../core/texts.js";
@@ -84,7 +85,7 @@ export async function runHook(app: App, event: string, rawInput?: string): Promi
       const inbox = takeInbox(fk, key, true);
       if (inbox.length) ctx.push(...inbox);
       if (auto) {
-        ctx.push(T.AUTO_RULES_SHORT(auto.reviewer ? (auto.reviewer.app === "claude" ? "Claude" : "ChatGPT") : "your reviewer", auto.everyTurn));
+        ctx.push(T.AUTO_RULES_SHORT(auto.reviewer ? appName(auto.reviewer.app) : "your reviewer", auto.everyTurn));
         if (!auto.everyTurn && auto.promptsSinceReview + 1 >= 5 && !(view?.openRequests?.[key]?.length)) ctx.push(T.REMINDER(auto.promptsSinceReview + 1));
         if (!auto.everyTurn && /\b(done|finished|complete|that's all|ship it)\b/i.test(input.prompt ?? "") && !auto.wrapUpOffered) ctx.push(T.WRAP_UP_OFFER);
       }
@@ -98,7 +99,7 @@ export async function runHook(app: App, event: string, rawInput?: string): Promi
       ensureBrokerRunning();
       outbox({ ...base, type: "session_start", source: input.source ?? null });
       const ctx: string[] = [];
-      if (auto) ctx.push(T.AUTO_RULES(auto.reviewer ? (auto.reviewer.app === "claude" ? "Claude" : "ChatGPT") : "your reviewer", auto.everyTurn));
+      if (auto) ctx.push(T.AUTO_RULES(auto.reviewer ? appName(auto.reviewer.app) : "your reviewer", auto.everyTurn));
       const waiting = view?.waitingReviews?.[key] ?? [];
       if (waiting.length)
         ctx.push(

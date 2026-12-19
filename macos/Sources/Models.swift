@@ -35,7 +35,7 @@ struct Endpoint: Codable, Hashable {
     let app: String
     let id: String
     var key: String { "\(app):\(id)" }
-    var appName: String { app == "claude" ? "Claude" : "ChatGPT" }
+    var appName: String { Fmt.appName(app) }
 }
 
 struct Health: Decodable { let ok: Bool; let version: String?; let pid: Int?; let port: Int?; let startedAt: Double? }
@@ -100,6 +100,9 @@ struct Message: Decodable, Identifiable, Hashable {
     let createdAt: Double
     let deliveredAt: Double?
     let answeredAt: Double?
+    /// Model and effort of the sender when it wrote this message (bridge 1.1+).
+    let model: String?
+    let effort: String?
     var latencyMs: Double? { deliveredAt.map { $0 - createdAt } }
 }
 
@@ -110,6 +113,14 @@ struct Link: Decodable, Identifiable, Hashable {
     let status: String
     let requester: Endpoint
     let reviewer: Endpoint?
+    let reviewerApp: String?
+    /// Model and effort asked for the advisor, and what each end last ran with (bridge 1.1+).
+    let model: String?
+    let effort: String?
+    let requesterModel: String?
+    let requesterEffort: String?
+    let reviewerModel: String?
+    let reviewerEffort: String?
     let joinCode: String?
     let delivery: String
     let round: Int
@@ -137,6 +148,8 @@ struct ClientInfo: Decodable, Identifiable, Hashable {
     let firstSeen: Double
     let lastSeen: Double
     let listening: Bool?
+    let model: String?
+    let effort: String?
     var endpoint: Endpoint { Endpoint(app: app, id: id) }
 }
 struct ClientsResponse: Decodable { let clients: [ClientInfo] }
@@ -227,6 +240,47 @@ struct BridgeConfig: Codable, Equatable {
     var headlessTimeoutSec: Int
     var retentionDays: Int
     var includeDiff: Bool
+    // advisors (bridge 1.1+); defaults keep an older broker's config readable
+    var claudeEffort: String = ""
+    var opencodeModel: String = ""
+    var opencodeEffort: String = ""
+    var claudeAdvisor: String = "chatgpt"
+    var codexAdvisor: String = "claude"
+    var chatgptModels: [String] = []
+    var claudeModels: [String] = []
+    var opencodeModels: [String] = []
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        port = try c.decode(Int.self, forKey: .port)
+        delivery = try c.decode(String.self, forKey: .delivery)
+        autoReviews = try c.decode(String.self, forKey: .autoReviews)
+        openClosedApps = try c.decode(String.self, forKey: .openClosedApps)
+        readChatsInReviewers = try c.decode(String.self, forKey: .readChatsInReviewers)
+        maxRounds = try c.decode(Int.self, forKey: .maxRounds)
+        chatgptModel = try c.decode(String.self, forKey: .chatgptModel)
+        chatgptEffort = try c.decode(String.self, forKey: .chatgptEffort)
+        claudeModel = try c.decode(String.self, forKey: .claudeModel)
+        headlessTimeoutSec = try c.decode(Int.self, forKey: .headlessTimeoutSec)
+        retentionDays = try c.decode(Int.self, forKey: .retentionDays)
+        includeDiff = try c.decode(Bool.self, forKey: .includeDiff)
+        claudeEffort = try c.decodeIfPresent(String.self, forKey: .claudeEffort) ?? ""
+        opencodeModel = try c.decodeIfPresent(String.self, forKey: .opencodeModel) ?? ""
+        opencodeEffort = try c.decodeIfPresent(String.self, forKey: .opencodeEffort) ?? ""
+        claudeAdvisor = try c.decodeIfPresent(String.self, forKey: .claudeAdvisor) ?? "chatgpt"
+        codexAdvisor = try c.decodeIfPresent(String.self, forKey: .codexAdvisor) ?? "claude"
+        chatgptModels = try c.decodeIfPresent([String].self, forKey: .chatgptModels) ?? []
+        claudeModels = try c.decodeIfPresent([String].self, forKey: .claudeModels) ?? []
+        opencodeModels = try c.decodeIfPresent([String].self, forKey: .opencodeModels) ?? []
+    }
+}
+
+struct ModelOption: Decodable, Hashable, Identifiable { let id: String; let name: String; let efforts: [String] }
+struct ModelCatalog: Decodable {
+    let chatgpt: [ModelOption]
+    let claude: [ModelOption]
+    let opencode: [ModelOption]
+    let errors: [String: String]
 }
 struct ConfigResponse: Decodable { let config: BridgeConfig; let file: String? }
 struct RulesResponse: Decodable { let rules: String; let file: String? }

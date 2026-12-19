@@ -1,7 +1,13 @@
 // Domain types shared by the broker, the MCP server, the hooks and the dashboard API.
 
 /** Which agent app a chat lives in. */
-export type App = "claude" | "codex";
+export type App = "claude" | "codex" | "opencode";
+
+/** Who an agent can consult. "chatgpt" is the Codex app (also from a Codex chat: another ChatGPT model advises). */
+export type AdvisorType = "chatgpt" | "claude" | "opencode";
+export const ADVISOR_TYPES: AdvisorType[] = ["chatgpt", "claude", "opencode"];
+export const appOfAdvisor = (t: AdvisorType): App => (t === "chatgpt" ? "codex" : t);
+export const advisorOfApp = (a: App): AdvisorType => (a === "codex" ? "chatgpt" : a);
 
 /** Where that chat runs. `headless` chats are created by BlueAIBridge itself (`claude -p` / `codex exec`). */
 export type Surface = "desktop" | "cli" | "headless" | "unknown";
@@ -22,6 +28,9 @@ export interface ClientInfo extends Endpoint {
   lastSeen: number;
   /** Last heartbeat of a Claude listener hook (ms epoch), null when never seen. */
   listenerAt: number | null;
+  /** Model and reasoning effort the chat last ran with (from its transcript, or the run BlueAIBridge started). */
+  model: string | null;
+  effort: string | null;
 }
 
 export type LinkKind = "review" | "auto" | "ask" | "turn";
@@ -36,6 +45,11 @@ export interface Link {
   status: LinkStatus;
   requester: Endpoint;
   reviewer: Endpoint | null;
+  /** App of the reviewer / advisor, known before its chat exists. */
+  reviewerApp: App | null;
+  /** Model and effort asked for the reviewer / advisor (null = the default). */
+  model: string | null;
+  effort: string | null;
   joinCode: string | null;
   delivery: Delivery;
   round: number;
@@ -89,6 +103,9 @@ export interface Message {
   answeredAt: number | null;
   /** Codex clientUserMessageId of the queued prompt (follows that turn). */
   clientId: string | null;
+  /** Model and effort of the sender when it wrote this message (null = unknown or BlueAIBridge). */
+  model: string | null;
+  effort: string | null;
 }
 
 export interface AutoState {
@@ -110,7 +127,7 @@ export interface AutoState {
 }
 
 export interface ReviewerPref {
-  type: "chatgpt" | "claude" | "join";
+  type: AdvisorType | "join";
   model?: string;
   effort?: string;
   threadId?: string;
@@ -144,5 +161,6 @@ export interface HookView {
 export const keyOf = (e: Endpoint) => `${e.app}:${e.id}`;
 export const sameEndpoint = (a: Endpoint | null | undefined, b: Endpoint | null | undefined) =>
   !!a && !!b && a.app === b.app && a.id === b.id;
-export const appName = (a: App) => (a === "claude" ? "Claude" : "ChatGPT");
+export const appName = (a: App) => (a === "claude" ? "Claude" : a === "opencode" ? "OpenCode" : "ChatGPT");
+/** The default peer of a chat that BlueAIBridge runs in (OpenCode only ever advises). */
 export const otherApp = (a: App): App => (a === "claude" ? "codex" : "claude");
