@@ -1,6 +1,8 @@
 // Wire models for the broker's HTTP API (the same shapes the web dashboard
 // and the macOS app use).
 
+import '../util/format.dart';
+
 typedef Json = Map<String, dynamic>;
 
 double _d(dynamic v) => v == null ? 0 : (v as num).toDouble();
@@ -15,7 +17,7 @@ class Endpoint {
   const Endpoint(this.app, this.id);
   static Endpoint? fromJson(dynamic j) => j == null ? null : Endpoint(j['app'] as String, j['id'] as String);
   String get key => '$app:$id';
-  String get appName => app == 'claude' ? 'Claude' : 'ChatGPT';
+  String get appName => Fmt.appName(app);
   @override
   bool operator ==(Object other) => other is Endpoint && other.key == key;
   @override
@@ -108,6 +110,9 @@ class Decision {
 class Message {
   final String id, kind, body, state;
   final String? linkId, channel, error, deferReason;
+
+  /// Model and reasoning effort of the chat that wrote this (bridge 1.1+).
+  final String? model, effort;
   final Endpoint? from, to;
   final Decision? decision;
   final int round, attempts, bytes;
@@ -127,6 +132,8 @@ class Message {
       attempts = _i(j['attempts']),
       error = _s(j['error']),
       deferReason = _s(j['deferReason']),
+      model = _s(j['model']),
+      effort = _s(j['effort']),
       bytes = _i(j['bytes']),
       createdAt = _d(j['createdAt']),
       deliveredAt = _dn(j['deliveredAt']),
@@ -137,6 +144,9 @@ class Message {
 class Link {
   final String id, kind, status, delivery, title;
   final String? reviewKind, joinCode, closeReason;
+
+  /// Bridge 1.1+: the advisor app asked for, the model/effort asked for, and what each side ran.
+  final String? reviewerApp, model, effort, requesterModel, requesterEffort, reviewerModel, reviewerEffort;
   final Endpoint requester;
   final Endpoint? reviewer;
   final int round;
@@ -166,12 +176,19 @@ class Link {
       closedAt = _dn(j['closedAt']),
       closeReason = _s(j['closeReason']),
       messageCount = j['messageCount'] == null ? null : _i(j['messageCount']),
+      reviewerApp = _s(j['reviewerApp']),
+      model = _s(j['model']),
+      effort = _s(j['effort']),
+      requesterModel = _s(j['requesterModel']),
+      requesterEffort = _s(j['requesterEffort']),
+      reviewerModel = _s(j['reviewerModel']),
+      reviewerEffort = _s(j['reviewerEffort']),
       lastMessage = j['lastMessage'] == null ? null : Message.fromJson(j['lastMessage']);
 }
 
 class ClientInfo {
   final String app, id, surface;
-  final String? cwd, title, hostId;
+  final String? cwd, title, hostId, model, effort;
   final double firstSeen, lastSeen;
   final bool? listening;
   ClientInfo.fromJson(Json j)
@@ -181,6 +198,8 @@ class ClientInfo {
       cwd = _s(j['cwd']),
       title = _s(j['title']),
       hostId = _s(j['hostId']),
+      model = _s(j['model']),
+      effort = _s(j['effort']),
       firstSeen = _d(j['firstSeen']),
       lastSeen = _d(j['lastSeen']),
       listening = j['listening'] as bool?;
@@ -356,6 +375,14 @@ class BridgeConfig {
   int port, maxRounds, headlessTimeoutSec, retentionDays;
   String delivery, autoReviews, openClosedApps, readChatsInReviewers, chatgptModel, chatgptEffort, claudeModel;
   bool includeDiff;
+  // advisors (bridge 1.1+); the defaults keep an older broker's config readable
+  String claudeEffort, opencodeModel, opencodeEffort;
+
+  /// Who Claude chats / ChatGPT chats consult by default: "chatgpt", "claude" or "opencode".
+  String claudeAdvisor, codexAdvisor;
+
+  /// Allowed models per advisor; empty allows any model.
+  List<String> chatgptModels, claudeModels, opencodeModels;
   BridgeConfig.fromJson(Json j)
     : port = _i(j['port']),
       maxRounds = _i(j['maxRounds']),
@@ -368,7 +395,15 @@ class BridgeConfig {
       chatgptModel = j['chatgptModel'] as String? ?? '',
       chatgptEffort = j['chatgptEffort'] as String? ?? '',
       claudeModel = j['claudeModel'] as String? ?? '',
-      includeDiff = j['includeDiff'] == true;
+      includeDiff = j['includeDiff'] == true,
+      claudeEffort = j['claudeEffort'] as String? ?? '',
+      opencodeModel = j['opencodeModel'] as String? ?? '',
+      opencodeEffort = j['opencodeEffort'] as String? ?? '',
+      claudeAdvisor = j['claudeAdvisor'] as String? ?? 'chatgpt',
+      codexAdvisor = j['codexAdvisor'] as String? ?? 'claude',
+      chatgptModels = [..._ls(j['chatgptModels'])],
+      claudeModels = [..._ls(j['claudeModels'])],
+      opencodeModels = [..._ls(j['opencodeModels'])];
   Json toJson() => {
     'port': port,
     'maxRounds': maxRounds,
@@ -382,10 +417,54 @@ class BridgeConfig {
     'chatgptEffort': chatgptEffort,
     'claudeModel': claudeModel,
     'includeDiff': includeDiff,
+    'claudeEffort': claudeEffort,
+    'opencodeModel': opencodeModel,
+    'opencodeEffort': opencodeEffort,
+    'claudeAdvisor': claudeAdvisor,
+    'codexAdvisor': codexAdvisor,
+    'chatgptModels': [...chatgptModels],
+    'claudeModels': [...claudeModels],
+    'opencodeModels': [...opencodeModels],
   };
   BridgeConfig copy() => BridgeConfig.fromJson(toJson());
   @override
   bool operator ==(Object other) => other is BridgeConfig && other.toJson().toString() == toJson().toString();
   @override
   int get hashCode => toJson().toString().hashCode;
+}
+
+/// One model an advisor offers (`GET /api/models`).
+class ModelOption {
+  final String id, name;
+  final List<String> efforts;
+  const ModelOption(this.id, this.name, [this.efforts = const []]);
+  ModelOption.fromJson(Json j) : id = j['id'] as String, name = j['name']?.toString() ?? j['id'] as String, efforts = _ls(j['efforts']);
+
+  /// "openai/gpt-6-luna-fast" -> "openai"; ChatGPT / Claude ids have no provider.
+  String get provider {
+    final i = id.indexOf('/');
+    return i > 0 ? id.substring(0, i) : '';
+  }
+}
+
+/// The models each advisor offers, and why a list couldn't be read.
+class ModelCatalog {
+  final List<ModelOption> chatgpt, claude, opencode;
+  final Map<String, String> errors;
+  ModelCatalog.fromJson(Json j)
+    : chatgpt = _models(j['chatgpt']),
+      claude = _models(j['claude']),
+      opencode = _models(j['opencode']),
+      errors = (j['errors'] as Map? ?? {}).map((k, v) => MapEntry(k.toString(), v.toString()));
+
+  static List<ModelOption> _models(dynamic v) {
+    final seen = <String>{};
+    final out = <ModelOption>[];
+    for (final e in v as List? ?? const []) {
+      if (e is! Map || e['id'] is! String || (e['id'] as String).isEmpty) continue;
+      final m = ModelOption.fromJson(e.cast<String, dynamic>());
+      if (seen.add(m.id)) out.add(m);
+    }
+    return out;
+  }
 }

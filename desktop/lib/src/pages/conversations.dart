@@ -13,6 +13,44 @@ import '../widgets/loader.dart';
 import '../widgets/markdown.dart';
 import 'activity.dart';
 
+/// The two participants of a link, `App · model · effort` each, sharing one line: each chip gets
+/// room in proportion to what it needs and drops detail (see [AppBadge]) when that is not enough.
+class LinkParticipants extends StatelessWidget {
+  final Link link;
+  final bool showId;
+  final String pendingJoin, pendingNew;
+  final Widget? afterRequester;
+  const LinkParticipants({super.key, required this.link, this.showId = false, this.pendingJoin = 'code', this.pendingNew = 'pending', this.afterRequester});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final l = link;
+    final reqDemand = AppBadge.demand(l.requester, model: l.requesterModel, effort: l.requesterEffort, showId: showId);
+    final Endpoint? rev = l.reviewer ?? (l.joinCode == null && l.reviewerApp != null ? Endpoint(l.reviewerApp!, 'new') : null);
+    final revModel = l.reviewer != null ? l.reviewerModel : l.model;
+    final revEffort = l.reviewer != null ? l.reviewerEffort : l.effort;
+    final Widget reviewer = rev != null
+        ? AppBadge(rev, showId: showId && l.reviewer != null, model: revModel, effort: revEffort)
+        : Pill(l.joinCode != null ? '$pendingJoin ${l.joinCode}' : pendingNew, color: t.warning);
+    final revDemand = rev != null ? AppBadge.demand(rev, model: revModel, effort: revEffort, showId: showId && l.reviewer != null) : 14;
+    return Row(
+      children: [
+        Flexible(
+          flex: reqDemand,
+          child: AppBadge(l.requester, showId: showId, model: l.requesterModel, effort: l.requesterEffort),
+        ),
+        ?afterRequester,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5),
+          child: Icon(LucideIcons.arrowRight, size: 11, color: t.text3),
+        ),
+        Flexible(flex: revDemand, child: reviewer),
+      ],
+    );
+  }
+}
+
 /// One conversation in a list.
 class LinkRow extends StatelessWidget {
   final Link link;
@@ -42,13 +80,10 @@ class LinkRow extends StatelessWidget {
           const SizedBox(height: 6),
           Row(
             children: [
-              AppBadge(l.requester),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                child: Icon(LucideIcons.arrowRight, size: 11, color: t.text3),
+              Expanded(
+                child: Align(alignment: Alignment.centerLeft, child: LinkParticipants(link: l)),
               ),
-              l.reviewer != null ? AppBadge(l.reviewer) : Pill(l.joinCode != null ? 'code ${l.joinCode}' : 'pending', color: t.warning),
-              const Spacer(),
+              const SizedBox(width: 6),
               l.lastMessage?.decision != null ? DecisionBadge(l.lastMessage!.decision!.decision) : StateBadge(l.status),
             ],
           ),
@@ -324,23 +359,34 @@ class _LinkDetailViewState extends State<LinkDetailView> {
           const SizedBox(height: 8),
           Row(
             children: [
-              AppBadge(l.requester, showId: true),
-              if (d.requester?.title != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: Text('“${_cut(d.requester!.title!, 40)}”', style: T.caption.copyWith(color: t.text3)),
+              Expanded(
+                flex: 3,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: LinkParticipants(
+                    link: l,
+                    showId: true,
+                    pendingJoin: 'waiting for code',
+                    pendingNew: 'reviewer created on first delivery',
+                    afterRequester: Flexible(
+                      flex: 12,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: Text(
+                          '${d.requester?.title != null ? '“${_cut(d.requester!.title!, 40)}” ' : ''}asked',
+                          style: T.caption.copyWith(color: t.text3),
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Text('asked', style: T.caption.copyWith(color: t.text3)),
               ),
-              Icon(LucideIcons.arrowRight, size: 12, color: t.text3),
-              const SizedBox(width: 6),
-              l.reviewer != null
-                  ? AppBadge(l.reviewer, showId: true)
-                  : Pill(l.joinCode != null ? 'waiting for code ${l.joinCode}' : 'reviewer created on first delivery', color: t.warning),
-              const Spacer(),
+              const SizedBox(width: 10),
               Flexible(
+                flex: 2,
                 child: Text(
                   '${d.messages.length} messages · ${Fmt.bytes(totalBytes)} · started ${Fmt.dateTime(l.createdAt)}',
                   style: T.caption.copyWith(color: t.text3),
@@ -381,7 +427,10 @@ class _LinkDetailViewState extends State<LinkDetailView> {
               txt('${Fmt.kindLabel(l.kind)}${l.reviewKind != null ? ' (${l.reviewKind})' : ''}${l.ownInitiative ? " · agent's own initiative" : ''}'),
             ),
             row('Requester', txt('${l.requester.key}${d.requester != null ? ' · ${d.requester!.surface}' : ''}')),
-            row('Reviewer', txt(l.reviewer == null ? '—' : '${l.reviewer!.key}${d.reviewer != null ? ' · ${d.reviewer!.surface}' : ''}')),
+            row('Requester model', txt(Fmt.modelLabel(l.requesterModel, l.requesterEffort) ?? 'unknown')),
+            row('Reviewer', txt(l.reviewer == null ? (l.reviewerApp != null ? '${Fmt.appName(l.reviewerApp)} (not created yet)' : '—') : '${l.reviewer!.key}${d.reviewer != null ? ' · ${d.reviewer!.surface}' : ''}')),
+            row('Reviewer model', txt(Fmt.modelLabel(l.reviewerModel, l.reviewerEffort) ?? 'app default')),
+            if (l.model != null || l.effort != null) row('Asked for', txt(Fmt.modelLabel(l.model, l.effort) ?? '—')),
             row('Delivery', txt(l.delivery)),
             row(
               'Paths',
@@ -525,6 +574,11 @@ class _MessageBubbleState extends State<MessageBubble> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(Fmt.appName(m.from?.app), style: T.calloutStrong),
+              if (Fmt.modelLabel(m.model, m.effort) case final ml?)
+                Tooltip(
+                  message: 'Model · reasoning effort when this was written',
+                  child: Pill(ml, color: t.app(m.from?.app)),
+                ),
               Text(label, style: T.caption.copyWith(color: t.text3)),
               Text(m.id, style: T.mono.copyWith(fontSize: 11, color: t.text3)),
               if (m.round > 1) Text('round ${m.round}', style: T.caption.copyWith(color: t.text3)),

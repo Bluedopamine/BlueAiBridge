@@ -241,6 +241,8 @@ class _TrafficPageState extends State<TrafficPage> {
                         ? t.claudeToGpt
                         : d.from == 'codex'
                         ? t.gptToClaude
+                        : d.from == 'opencode'
+                        ? t.opencode
                         : t.bridge,
                     borderRadius: BorderRadius.circular(3),
                   ),
@@ -416,6 +418,7 @@ class _Inspector extends StatelessWidget {
             children: [
               row('From     ', AppBadge(m.from, showId: true)),
               row('To', m.to != null ? AppBadge(m.to, showId: true) : const Text('—')),
+              if (Fmt.modelLabel(m.model, m.effort) case final ml?) row('Model', Text(ml, style: T.mono)),
               row('Kind', Text('${m.kind} · round ${m.round}', style: T.callout)),
               row('Channel', Text(m.channel ?? '—', style: T.callout)),
               row('Size', Text(Fmt.bytes(m.bytes), style: T.callout)),

@@ -56,4 +56,34 @@ void main() {
     expect(find.text('23'), findsOneWidget);
     expect(find.text('2 waiting'), findsOneWidget);
   });
+
+  testWidgets('participant chips stay on one line in a narrow list', (t) async {
+    final link = Link.fromJson({
+      'id': 'L3',
+      'kind': 'review',
+      'status': 'answered',
+      'requester': {'app': 'claude', 'id': 'c1'},
+      'reviewer': {'app': 'opencode', 'id': 'o1'},
+      'delivery': 'headless',
+      'title': 'Narrow',
+      'createdAt': 1,
+      'updatedAt': 2,
+      'requesterModel': 'claude-opus-5-5',
+      'requesterEffort': 'high',
+      'reviewerModel': 'openai/gpt-6-luna-fast',
+      'reviewerEffort': 'high',
+    });
+    for (final w in [800.0, 420.0]) {
+      await t.pumpWidget(
+        host(
+          Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: w, child: LinkRow(link: link)),
+          ),
+        ),
+      );
+      expect(find.text('Claude'), findsOneWidget);
+      expect(find.text('OpenCode'), findsOneWidget);
+    }
+  });
 }

@@ -106,6 +106,65 @@ void main() {
     expect(d.toJson()['maxRounds'], 5);
   });
 
+  test('reads the 1.1 advisor fields and stays tolerant without them', () {
+    final l = Link.fromJson({
+      'id': 'L2',
+      'kind': 'ask',
+      'status': 'open',
+      'requester': {'app': 'codex', 'id': 'x1'},
+      'reviewer': null,
+      'delivery': 'headless',
+      'createdAt': 1,
+      'updatedAt': 2,
+      'reviewerApp': 'opencode',
+      'model': 'openai/gpt-6-luna-fast',
+      'effort': 'high',
+      'requesterModel': 'gpt-6-sol',
+      'requesterEffort': 'medium',
+    });
+    expect(l.reviewerApp, 'opencode');
+    expect(l.reviewerModel, isNull);
+    expect(Fmt.modelLabel(l.model, l.effort), 'openai/gpt-6-luna-fast · high');
+    expect(Fmt.withoutProvider(l.model), 'gpt-6-luna-fast');
+    expect(Fmt.modelLabel(null, ''), isNull);
+    expect(const Endpoint('opencode', 'o1').appName, 'OpenCode');
+
+    final c = BridgeConfig.fromJson({
+      'port': 7600,
+      'delivery': 'auto',
+      'autoReviews': 'key-moments',
+      'openClosedApps': 'ask',
+      'readChatsInReviewers': 'deny',
+      'maxRounds': 20,
+      'headlessTimeoutSec': 900,
+      'retentionDays': 30,
+      'includeDiff': false,
+    });
+    expect(c.claudeAdvisor, 'chatgpt');
+    expect(c.codexAdvisor, 'claude');
+    expect(c.opencodeModels, isEmpty);
+    final d = c.copy();
+    d.opencodeModels = [...d.opencodeModels, 'openai/gpt-6-luna-fast'];
+    expect(d == c, isFalse);
+    expect(d.toJson()['opencodeModels'], ['openai/gpt-6-luna-fast']);
+
+    final cat = ModelCatalog.fromJson({
+      'chatgpt': [
+        {'id': 'gpt-6-astra', 'name': 'Astra', 'efforts': ['low', 'high']},
+        {'id': 'gpt-6-astra', 'name': 'dup'},
+      ],
+      'opencode': [
+        {'id': 'openai/gpt-6-luna-fast', 'name': 'Luna fast'},
+      ],
+      'errors': {'claude': 'not installed'},
+    });
+    expect(cat.chatgpt.length, 1);
+    expect(cat.chatgpt.single.efforts, ['low', 'high']);
+    expect(cat.claude, isEmpty);
+    expect(cat.opencode.single.provider, 'openai');
+    expect(cat.errors['claude'], 'not installed');
+  });
+
   test('formatting matches the other apps', () {
     expect(Fmt.bytes(0), 'Zero KB');
     expect(Fmt.bytes(68), '68 bytes');
@@ -115,6 +174,8 @@ void main() {
     expect(Fmt.duration(125000), '2m 5s');
     expect(Fmt.shortId('7f3c2a10-5b1e-4c55-9d1a-2f0c9a7e11aa'), '7f3c2a10…11aa');
     expect(Fmt.appName('codex'), 'ChatGPT');
+    expect(Fmt.appName('opencode'), 'OpenCode');
+    expect(Fmt.appName('something-new'), 'BlueAIBridge');
     expect(Fmt.kindLabel('turn'), 'Turn review');
   });
 }

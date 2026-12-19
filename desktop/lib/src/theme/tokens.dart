@@ -11,7 +11,7 @@ class Tokens extends ThemeExtension<Tokens> {
   // status (reserved; always paired with an icon + label)
   final Color good, warning, warningMark, critical;
   // app identity
-  final Color claude, gpt, brand;
+  final Color claude, gpt, opencode, brand;
 
   const Tokens({
     required this.window,
@@ -34,6 +34,7 @@ class Tokens extends ThemeExtension<Tokens> {
     required this.critical,
     required this.claude,
     required this.gpt,
+    required this.opencode,
     required this.brand,
   });
 
@@ -58,6 +59,7 @@ class Tokens extends ThemeExtension<Tokens> {
     critical: Color(0xFFF06A6A),
     claude: Color(0xFFE48A66),
     gpt: Color(0xFF3CC2B1),
+    opencode: Color(0xFFA78BFA),
     brand: Color(0xFF4F8DF5),
   );
 
@@ -82,6 +84,7 @@ class Tokens extends ThemeExtension<Tokens> {
     critical: Color(0xFFD03B3B),
     claude: Color(0xFFC15F3C),
     gpt: Color(0xFF0F766E),
+    opencode: Color(0xFF7C3AED),
     brand: Color(0xFF2563EB),
   );
 
@@ -89,6 +92,8 @@ class Tokens extends ThemeExtension<Tokens> {
       ? claude
       : a == 'codex'
       ? gpt
+      : a == 'opencode'
+      ? opencode
       : brand;
 
   @override

@@ -45,7 +45,22 @@ class Fmt {
       ? 'Claude'
       : a == 'codex'
       ? 'ChatGPT'
+      : a == 'opencode'
+      ? 'OpenCode'
       : 'BlueAIBridge';
+
+  /// "gpt-6-astra · high", or null when neither is known.
+  static String? modelLabel(String? model, String? effort) {
+    final parts = [model, effort].whereType<String>().where((s) => s.isNotEmpty).toList();
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  /// "openai/gpt-6-luna-fast" -> "gpt-6-luna-fast"; ids without a provider stay as they are.
+  static String? withoutProvider(String? model) {
+    if (model == null) return null;
+    final i = model.lastIndexOf('/');
+    return i >= 0 && i < model.length - 1 ? model.substring(i + 1) : model;
+  }
   static String kindLabel(String k) => const {'review': 'Review', 'auto': 'Auto mode', 'ask': 'Question', 'turn': 'Turn review'}[k] ?? k;
   static String channelLabel(String c) =>
       const {

@@ -9,6 +9,7 @@ import '../api/models.dart';
 import '../state/app_state.dart';
 import '../theme/tokens.dart';
 import '../util/format.dart';
+import '../widgets/advisors.dart';
 import '../widgets/components.dart';
 import '../widgets/loader.dart';
 import '../widgets/markdown.dart';
@@ -105,7 +106,7 @@ class _ChatsPageState extends State<ChatsPage> {
                               children: [
                                 Row(
                                   children: [
-                                    Pill(c.app == 'claude' ? 'Claude' : 'ChatGPT', color: t.app(c.app)),
+                                    Pill(Fmt.appName(c.app), color: t.app(c.app)),
                                     const Spacer(),
                                     Text('${Fmt.ago(c.updatedAt)} · ${Fmt.bytes(c.size)}', style: T.caption.copyWith(color: t.text3)),
                                   ],
@@ -204,7 +205,14 @@ class _ChatReaderState extends State<ChatReader> {
             children: [
               Row(
                 children: [
-                  Pill(widget.app == 'claude' ? 'Claude Code session' : 'ChatGPT thread', color: t.app(widget.app)),
+                  Pill(
+                    widget.app == 'claude'
+                        ? 'Claude Code session'
+                        : widget.app == 'codex'
+                        ? 'ChatGPT thread'
+                        : '${Fmt.appName(widget.app)} chat',
+                    color: t.app(widget.app),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: SelectableText(widget.id, style: T.mono.copyWith(fontSize: 11, color: t.text3)),
@@ -528,6 +536,20 @@ class _ClientsPageState extends State<ClientsPage> {
                                   width: 90,
                                   child: Align(alignment: Alignment.centerLeft, child: Pill(cl.surface, filled: false)),
                                 ),
+                                SizedBox(
+                                  width: 160,
+                                  child: Tooltip(
+                                    message: Fmt.modelLabel(cl.model, cl.effort) ?? 'Model not reported yet',
+                                    child: Text(
+                                      Fmt.modelLabel(cl.model, cl.effort) ?? '—',
+                                      style: T.mono.copyWith(fontSize: 11, color: t.text2),
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(cl.cwd ?? '—', style: T.mono.copyWith(fontSize: 11), overflow: TextOverflow.ellipsis),
                                 ),
@@ -565,12 +587,14 @@ class _ClientsPageState extends State<ClientsPage> {
     final color = switch (target.id) {
       'claude' => t.claude,
       'codex' => t.gpt,
+      'opencode' => t.opencode,
       'service' => t.brand,
       _ => const Color(0xFF64748B),
     };
     final icon = switch (target.id) {
       'claude' => LucideIcons.asterisk,
       'codex' => LucideIcons.hexagon,
+      'opencode' => LucideIcons.codeXml,
       'service' => LucideIcons.zap,
       _ => LucideIcons.appWindow,
     };
@@ -819,6 +843,9 @@ class _SettingsPageState extends State<SettingsPage> {
   final rules = TextEditingController();
   Object? error;
 
+  /// The models each advisor offers (`/api/models`); null until read, or on an older broker.
+  ModelCatalog? catalog;
+
   @override
   void initState() {
     super.initState();
@@ -850,7 +877,32 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (e) {
       if (mounted) setState(() => error = e);
     }
+    if (mounted) await _loadCatalog();
   }
+
+  /// Reads the advisors' model lists; `refresh` asks their CLIs again. Settings work without it.
+  Future<ModelCatalog?> _loadCatalog({bool refresh = false}) async {
+    final b = context.read<AppState>().broker;
+    try {
+      final c = await b.get(refresh ? '/api/models?refresh=1' : '/api/models', ModelCatalog.fromJson, timeout: const Duration(seconds: 90));
+      if (mounted) setState(() => catalog = c);
+      return c;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reloads the catalog and returns the models of one advisor, for the model browser.
+  Future<List<ModelOption>> _reloadFor(String app) async {
+    final c = await _loadCatalog(refresh: true) ?? catalog;
+    return c == null ? const [] : _optionsFor(c, app);
+  }
+
+  static List<ModelOption> _optionsFor(ModelCatalog c, String app) => switch (app) {
+    'codex' => c.chatgpt,
+    'claude' => c.claude,
+    _ => c.opencode,
+  };
 
   Future<void> _save() async {
     final app = context.read<AppState>();
@@ -903,7 +955,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(width: 24),
-          control,
+          Flexible(child: control),
         ],
       ),
     );
@@ -916,15 +968,55 @@ class _SettingsPageState extends State<SettingsPage> {
         IconBtn(LucideIcons.plus, tooltip: 'More', onPressed: v + step > max ? null : () => on(v + step)),
       ],
     );
-    Widget text(String v, ValueChanged<String> on, {double width = 260}) => SizedBox(
-      width: width,
-      child: TextFormField(
-        key: ValueKey('${saved.hashCode}$v'.hashCode),
-        initialValue: v,
-        style: T.callout,
-        decoration: const InputDecoration(hintText: 'default'),
-        onChanged: on,
-      ),
+    Widget advisorGroup(
+      String name,
+      String app, {
+      required String model,
+      required ValueChanged<String> onModel,
+      required String effort,
+      required ValueChanged<String> onEffort,
+      required List<String> allowed,
+      required ValueChanged<List<String>> onAllowed,
+    }) {
+      final options = catalog == null ? const <ModelOption>[] : _optionsFor(catalog!, app);
+      final byId = {for (final o in options) o.id: o};
+      final offered = allowed.isEmpty ? options : [for (final id in {...allowed}) byId[id] ?? ModelOption(id, id)];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 2),
+            child: Row(
+              children: [
+                Icon(appIcon(app), size: 13, color: t.app(app)),
+                const SizedBox(width: 6),
+                Text(name, style: T.headline),
+              ],
+            ),
+          ),
+          field(
+            'Default model',
+            "Used when the agent names no model. Default: the first allowed model, else $name's own default. Only allowed models are offered once you restrict them.",
+            ModelSelect(value: model, options: offered, onChanged: onModel, advisor: name, reload: () => _reloadFor(app)),
+          ),
+          field(
+            'Default effort',
+            app == 'opencode' ? "The model variant (provider/model#variant). Default: the model's own." : "Reasoning effort. Default: the model's own.",
+            EffortSelect(value: effort, efforts: effortsFor(app, model, options), onChanged: onEffort),
+          ),
+          field(
+            'Allowed models',
+            allowed.isEmpty ? 'Any model. Add models to restrict $name advisors to them.' : 'Only these models. The agent sees this list in its tool descriptions.',
+            ModelAllowlist(selection: allowed, options: options, onChanged: onAllowed, advisor: name, reload: () => _reloadFor(app)),
+          ),
+        ],
+      );
+    }
+
+    Widget advisorPicker(String value, ValueChanged<String> on) => Segmented<String>(
+      value: value,
+      options: const [('chatgpt', 'ChatGPT'), ('claude', 'Claude'), ('opencode', 'OpenCode')],
+      onChanged: on,
     );
     return PageScroll(
       children: [
@@ -986,21 +1078,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   stepper(d.maxRounds, 1, 100, 1, '${d.maxRounds} rounds', (v) => setState(() => d.maxRounds = v)),
                 ),
                 field(
-                  'ChatGPT reviewer model',
-                  "Model for new ChatGPT reviewer chats (id or picker name). Empty: the app's default.",
-                  text(d.chatgptModel, (v) => setState(() => d.chatgptModel = v)),
-                ),
-                field(
-                  'ChatGPT reasoning effort',
-                  "low, medium, high… Empty: the model's default.",
-                  text(d.chatgptEffort, (v) => setState(() => d.chatgptEffort = v)),
-                ),
-                field(
-                  'Claude headless model',
-                  "Model for headless Claude runs (e.g. opus, sonnet). Empty: Claude's default.",
-                  text(d.claudeModel, (v) => setState(() => d.claudeModel = v)),
-                ),
-                field(
                   'Headless time limit',
                   'How long a background run may take before it is given up.',
                   stepper(d.headlessTimeoutSec, 60, 7200, 60, '${d.headlessTimeoutSec ~/ 60} minutes', (v) => setState(() => d.headlessTimeoutSec = v)),
@@ -1029,6 +1106,65 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ),
                 ),
+              ],
+            ),
+          ),
+        if (d != null)
+          AppCard(
+            title: 'Advisors',
+            subtitle:
+                'Who a chat consults when the agent names no one, and which models each advisor may use. A model outside an allowlist is refused by the bridge; an empty allowlist allows any model.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                field('Claude chats consult', 'Default advisor for Claude Code chats.', advisorPicker(d.claudeAdvisor, (v) => setState(() => d.claudeAdvisor = v))),
+                field(
+                  'ChatGPT chats consult',
+                  'Default advisor for ChatGPT / Codex chats. ChatGPT here means another ChatGPT chat, e.g. gpt-6-astra advising a gpt-6-sol chat.',
+                  advisorPicker(d.codexAdvisor, (v) => setState(() => d.codexAdvisor = v)),
+                ),
+                const SizedBox(height: 4),
+                const Divider(),
+                advisorGroup(
+                  'ChatGPT',
+                  'codex',
+                  model: d.chatgptModel,
+                  onModel: (v) => setState(() => d.chatgptModel = v),
+                  effort: d.chatgptEffort,
+                  onEffort: (v) => setState(() => d.chatgptEffort = v),
+                  allowed: d.chatgptModels,
+                  onAllowed: (v) => setState(() => d.chatgptModels = [...v]),
+                ),
+                const Divider(),
+                advisorGroup(
+                  'Claude',
+                  'claude',
+                  model: d.claudeModel,
+                  onModel: (v) => setState(() => d.claudeModel = v),
+                  effort: d.claudeEffort,
+                  onEffort: (v) => setState(() => d.claudeEffort = v),
+                  allowed: d.claudeModels,
+                  onAllowed: (v) => setState(() => d.claudeModels = [...v]),
+                ),
+                const Divider(),
+                advisorGroup(
+                  'OpenCode',
+                  'opencode',
+                  model: d.opencodeModel,
+                  onModel: (v) => setState(() => d.opencodeModel = v),
+                  effort: d.opencodeEffort,
+                  onEffort: (v) => setState(() => d.opencodeEffort = v),
+                  allowed: d.opencodeModels,
+                  onAllowed: (v) => setState(() => d.opencodeModels = [...v]),
+                ),
+                if (catalog != null && catalog!.errors.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      'Model lists not read: ${(catalog!.errors.entries.map((e) => '${e.key}: ${e.value}').toList()..sort()).join('; ')}',
+                      style: T.caption.copyWith(color: t.warning),
+                    ),
+                  ),
               ],
             ),
           ),

@@ -179,34 +179,99 @@ IconData appIcon(String? app) => app == 'claude'
     ? LucideIcons.asterisk
     : app == 'codex'
     ? LucideIcons.hexagon
+    : app == 'opencode'
+    ? LucideIcons.codeXml
     : LucideIcons.waypoints;
 
+/// An app chip: `App · model · effort`, always on one line. With less room it drops the
+/// model's provider prefix, then the id, then the model; the tooltip has everything.
 class AppBadge extends StatelessWidget {
   final Endpoint? endpoint;
   final bool showId;
-  const AppBadge(this.endpoint, {super.key, this.showId = false});
+  final String? model, effort;
+  const AppBadge(this.endpoint, {super.key, this.showId = false, this.model, this.effort});
+
+  /// Roughly how much room the full chip wants, for sharing a row between two chips.
+  static int demand(Endpoint? e, {String? model, String? effort, bool showId = false}) {
+    if (e == null) return 12;
+    final label = Fmt.modelLabel(model, effort);
+    return e.appName.length + 4 + (label == null ? 0 : label.length + 1) + (showId ? Fmt.shortId(e.id).length + 1 : 0);
+  }
+
   @override
   Widget build(BuildContext context) {
     final e = endpoint;
     if (e == null) return Pill('BlueAIBridge', color: context.t.brand);
-    final c = context.t.app(e.app);
+    final full = Fmt.modelLabel(model, effort);
+    if (full == null) {
+      return Tooltip(message: e.key, child: _chip(context, e, null, showId, false));
+    }
+    final short = Fmt.modelLabel(Fmt.withoutProvider(model), effort);
+    final variants = <(String?, bool)>[(full, showId), (short, showId), (short, false), (null, false)];
     return Tooltip(
-      message: e.key,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-        decoration: BoxDecoration(color: c.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(appIcon(e.app), size: 10, color: c),
-            const SizedBox(width: 4),
-            Text(
-              e.appName,
-              style: T.caption.copyWith(color: c, fontWeight: FontWeight.w600),
-            ),
-            if (showId) ...[const SizedBox(width: 4), Text(Fmt.shortId(e.id), style: T.mono.copyWith(fontSize: 10.5, color: c.withValues(alpha: 0.8)))],
-          ],
-        ),
+      message: '${e.key} · $full',
+      child: LayoutBuilder(
+        builder: (context, c) {
+          if (c.maxWidth.isInfinite) return _chip(context, e, full, showId, false);
+          var pick = variants.last;
+          for (final v in variants) {
+            if (_width(context, e, v.$1, v.$2) <= c.maxWidth) {
+              pick = v;
+              break;
+            }
+          }
+          return _chip(context, e, pick.$1, pick.$2, true);
+        },
+      ),
+    );
+  }
+
+  static const _pad = 7.0;
+  TextStyle _nameStyle(Color c) => T.caption.copyWith(color: c, fontWeight: FontWeight.w600);
+  TextStyle _monoStyle(Color c, double alpha) => T.mono.copyWith(fontSize: 10.5, color: c.withValues(alpha: alpha));
+
+  double _width(BuildContext context, Endpoint e, String? label, bool id) {
+    final base = DefaultTextStyle.of(context).style;
+    final scaler = MediaQuery.textScalerOf(context);
+    double w(String s, TextStyle st) {
+      final p = TextPainter(
+        text: TextSpan(text: s, style: base.merge(st)),
+        maxLines: 1,
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+      )..layout();
+      final width = p.width;
+      p.dispose();
+      return width;
+    }
+
+    const c = Color(0xFF000000);
+    var total = _pad * 2 + 10 + 4 + w(e.appName, _nameStyle(c));
+    if (label != null) total += 4 + w(label, _monoStyle(c, 1));
+    if (id) total += 4 + w(Fmt.shortId(e.id), _monoStyle(c, 1));
+    return total + 1; // rounding slack
+  }
+
+  /// [bounded]: the chip sits in a finite width, so its texts may shrink (with an ellipsis) instead of overflowing.
+  Widget _chip(BuildContext context, Endpoint e, String? label, bool id, bool bounded) {
+    final c = context.t.app(e.app);
+    Widget text(String s, TextStyle st) {
+      final w = Text(s, style: st, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis);
+      return bounded ? Flexible(child: w) : w;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: _pad, vertical: 2.5),
+      decoration: BoxDecoration(color: c.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(999)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(appIcon(e.app), size: 10, color: c),
+          const SizedBox(width: 4),
+          text(e.appName, _nameStyle(c)),
+          if (label != null) ...[const SizedBox(width: 4), text(label, _monoStyle(c, 0.9))],
+          if (id) ...[const SizedBox(width: 4), text(Fmt.shortId(e.id), _monoStyle(c, 0.8))],
+        ],
       ),
     );
   }
@@ -222,6 +287,8 @@ class Avatar extends StatelessWidget {
         ? const [Color(0xFFD97757), Color(0xFFB4532F)]
         : app == 'codex'
         ? const [Color(0xFF10A37F), Color(0xFF0B6E57)]
+        : app == 'opencode'
+        ? const [Color(0xFF7C3AED), Color(0xFF4C1D95)]
         : app == 'user'
         ? const [Color(0xFF64748B), Color(0xFF334155)]
         : const [Color(0xFF3B82F6), Color(0xFF1D4ED8)];
