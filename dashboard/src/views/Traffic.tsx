@@ -3,7 +3,7 @@ import type { Message, Summary } from "../lib/api";
 import { navigate, useApi, useNow } from "../lib/hooks";
 import { AppBadge, Badge, Card, DecisionBadge, Drawer, Empty, ErrorBox, Kpi, Skeleton, StateBadge, CopyButton } from "../components/ui";
 import { Markdown } from "../components/Markdown";
-import { ago, bytes, duration, num } from "../lib/format";
+import { ago, appLabel, bytes, duration, num } from "../lib/format";
 import { IArrowRight, IDownload, ISearch, ITraffic, IData, IClock, IAlert } from "../components/icons";
 import { BarList } from "../components/charts";
 import { channelLabel } from "./Overview";
@@ -64,12 +64,12 @@ export function Traffic({ range }: { range: string }) {
             rows={(s?.byDirection ?? []).map((d) => ({
               label: (
                 <span className="row">
-                  {d.from === "bridge" ? "BlueAIBridge" : d.from === "claude" ? "Claude" : "ChatGPT"} <IArrowRight size={12} /> {d.to === "claude" ? "Claude" : d.to === "codex" ? "ChatGPT" : "pending"}
+                  {appLabel(d.from)} <IArrowRight size={12} /> {d.to === "claude" || d.to === "codex" || d.to === "opencode" ? appLabel(d.to) : "pending"}
                 </span>
               ),
               value: d.bytes,
               sub: `${d.messages} msgs`,
-              color: d.from === "claude" ? "var(--series-claude)" : d.from === "codex" ? "var(--series-gpt)" : "var(--series-bridge)",
+              color: d.from === "claude" ? "var(--series-claude)" : d.from === "codex" ? "var(--series-gpt)" : d.from === "opencode" ? "var(--opencode)" : "var(--series-bridge)",
             }))}
           />
         </Card>
@@ -143,7 +143,7 @@ export function Traffic({ range }: { range: string }) {
                     </td>
                     <td>
                       <div className="row">
-                        <AppBadge e={m.from} compact />
+                        <AppBadge e={m.from} compact model={m.model} effort={m.effort} />
                         <IArrowRight size={12} />
                         {m.to ? <AppBadge e={m.to} compact /> : <Badge tone="warning">pending</Badge>}
                       </div>
@@ -203,7 +203,7 @@ export function Traffic({ range }: { range: string }) {
             <dl className="kv">
               <dt>From</dt>
               <dd>
-                <AppBadge e={open.from} />
+                <AppBadge e={open.from} model={open.model} effort={open.effort} />
               </dd>
               <dt>To</dt>
               <dd>{open.to ? <AppBadge e={open.to} /> : "—"}</dd>

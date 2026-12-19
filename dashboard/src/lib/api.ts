@@ -71,12 +71,42 @@ export interface Config {
   headlessTimeoutSec: number;
   retentionDays: number;
   includeDiff: boolean;
+  // advisors (bridge 1.1+)
+  claudeEffort?: string;
+  opencodeModel?: string;
+  opencodeEffort?: string;
+  claudeAdvisor?: Advisor;
+  codexAdvisor?: Advisor;
+  chatgptModels?: string[];
+  claudeModels?: string[];
+  opencodeModels?: string[];
 }
 
-export type LinkRow = Link & { messageCount: number; lastMessage: Message | null };
+export type Advisor = "chatgpt" | "claude" | "opencode";
+export interface ModelOption {
+  id: string;
+  name: string;
+  efforts: string[];
+}
+export interface ModelCatalog {
+  chatgpt: ModelOption[];
+  claude: ModelOption[];
+  opencode: ModelOption[];
+  errors: Record<string, string>;
+}
+
+/** Model and effort of both ends, as the broker reports them per link. */
+export interface LinkModels {
+  requesterModel?: string | null;
+  requesterEffort?: string | null;
+  reviewerModel?: string | null;
+  reviewerEffort?: string | null;
+}
+
+export type LinkRow = Link & LinkModels & { messageCount: number; lastMessage: Message | null };
 
 export interface LinkDetail {
-  link: Link;
+  link: Link & LinkModels;
   messages: Message[];
   events: BridgeEvent[];
   requester: ClientInfo | null;
@@ -110,7 +140,7 @@ export interface Check {
   fix?: string;
 }
 export interface ChatSummary {
-  app: "claude" | "codex" | "opencode";
+  app: "claude" | "codex";
   id: string;
   title: string;
   cwd: string | null;
@@ -118,7 +148,7 @@ export interface ChatSummary {
   size: number;
 }
 export interface ChatPage {
-  app: "claude" | "codex" | "opencode";
+  app: "claude" | "codex";
   id: string;
   title: string;
   cwd: string | null;

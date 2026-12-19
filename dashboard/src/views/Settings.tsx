@@ -3,6 +3,7 @@ import { api, type Config } from "../lib/api";
 import { useApi } from "../lib/hooks";
 import { Card, ErrorBox, Segmented, Skeleton, useToast, Confirm } from "../components/ui";
 import { ICheck } from "../components/icons";
+import { AdvisorsCard } from "./Advisors";
 
 const FIELDS: { key: keyof Config; label: string; help: string; type: "enum" | "number" | "text" | "bool"; options?: { value: string; label: string }[]; unit?: string }[] = [
   { key: "delivery", label: "Default delivery", help: "Visible puts messages into the other app's chat window; headless runs its CLI in the background and returns the answer. Auto uses visible when the app is installed.", type: "enum", options: [{ value: "auto", label: "Auto" }, { value: "visible", label: "Visible" }, { value: "headless", label: "Headless" }] },
@@ -10,9 +11,6 @@ const FIELDS: { key: keyof Config; label: string; help: string; type: "enum" | "
   { key: "openClosedApps", label: "When the other app is closed", help: "Ask: the agent asks you before opening ChatGPT or a Claude session. Always: open it without asking.", type: "enum", options: [{ value: "ask", label: "Ask me" }, { value: "always", label: "Always open" }] },
   { key: "readChatsInReviewers", label: "Reading reviewer chats", help: "Whether a chat may read another chat that is currently reviewing for someone.", type: "enum", options: [{ value: "deny", label: "Refuse" }, { value: "allow", label: "Allow" }] },
   { key: "maxRounds", label: "Emergency stop", help: "Rounds without approval before the fix loop stops and the agent must ask you.", type: "number", unit: "rounds" },
-  { key: "chatgptModel", label: "ChatGPT reviewer model", help: "Model for new ChatGPT reviewer chats (id or the name the picker shows). Empty: the app's default.", type: "text" },
-  { key: "chatgptEffort", label: "ChatGPT reasoning effort", help: "low, medium, high… Empty: the model's default.", type: "text" },
-  { key: "claudeModel", label: "Claude headless model", help: "Model for headless Claude runs (e.g. opus, sonnet). Empty: Claude's default.", type: "text" },
   { key: "headlessTimeoutSec", label: "Headless time limit", help: "How long a background run may take before it is given up.", type: "number", unit: "seconds" },
   { key: "includeDiff", label: "Paste diffs into requests", help: "Off: reviewers read the changes themselves with the commands given (smaller messages). On: diffs are pasted too.", type: "bool" },
   { key: "retentionDays", label: "History retention", help: "Closed conversations and events older than this are deleted.", type: "number", unit: "days" },
@@ -105,6 +103,7 @@ export function Settings() {
           </div>
         )}
       </Card>
+      {draft && <AdvisorsCard draft={draft} setDraft={setDraft} />}
       <Card
         title="Your rules"
         sub="Standing instructions every linked chat receives from your own file (never from the other agent). Up to 8,000 characters."

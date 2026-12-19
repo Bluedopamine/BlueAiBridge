@@ -40,6 +40,8 @@ export const time = (ts: number | null | undefined) => (ts ? new Date(ts).toLoca
 export const dateTime = (ts: number | null | undefined) => (ts ? new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 
 export const appLabel = (app: string | undefined | null) => (app === "claude" ? "Claude" : app === "codex" ? "ChatGPT" : app === "opencode" ? "OpenCode" : "BlueAIBridge");
+/** "gpt-6-astra · high", or "" when neither is known. */
+export const modelLabel = (model?: string | null, effort?: string | null) => [model, effort].filter(Boolean).join(" · ");
 export const shortId = (id: string) => (id.length > 14 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id);
 export const epLabel = (e: Endpoint | null | undefined) => (e ? `${appLabel(e.app)} · ${shortId(e.id)}` : "BlueAIBridge");
 

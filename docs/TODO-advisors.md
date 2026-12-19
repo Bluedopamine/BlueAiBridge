@@ -32,14 +32,14 @@ The Windows/Linux Flutter app (`desktop/`) and the web dashboard (`dashboard/`) 
   - Port the macOS app's `ModelAllowlist` (`macos/Sources/ManageViews.swift`).
 - [ ] Traffic / Overview charts: the direction series only know Claude→ChatGPT and ChatGPT→Claude. Decide where ChatGPT→ChatGPT and →OpenCode traffic goes. Today it is counted by `from` app only.
 
-## Web dashboard (`dashboard/src/`)
+## Web dashboard (`dashboard/src/`) — done in 1.1.2
 
-- [ ] `lib/api.ts`: the same new fields, and `api.models()`.
-- [ ] `components/ui.tsx` `AppBadge`: an OpenCode badge tone and icon, and optional model and effort text.
-- [ ] `views/Conversations.tsx`: model and effort on the participants and message headers, and the details rows.
-- [ ] `views/Settings.tsx`: the Advisors section, with an allowlist editor using a `<datalist>` from `/api/models`.
-- [ ] `views/Chats.tsx`: the app filter stays Claude / ChatGPT (OpenCode sessions are not read).
-- [ ] `views/Traffic.tsx` and `views/Overview.tsx`: same-app and OpenCode directions.
+- [x] `lib/api.ts`: new fields (`LinkModels`, `ModelCatalog`, advisor config keys).
+- [x] `components/ui.tsx` `AppBadge`: OpenCode tone and icon, model and effort on one line (ellipsis when narrow).
+- [x] `views/Conversations.tsx`: models on participants and message headers; details rows Requester model / Reviewer model / Asked for.
+- [x] `views/Advisors.tsx` (in Settings): default advisor per side, default model and effort dropdowns, allowlist chips and a model browser drawer (search, provider filter, checkboxes, reload).
+- [x] `views/Clients.tsx`: Model column. `views/Overview.tsx`, `views/Traffic.tsx`: models on chips, OpenCode directions.
+- [x] Overview KPI sparkline no longer covers the card title.
 
 ## Check before release
 

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type LinkDetail, type LinkRow, type Message } from "../lib/api";
+import { api, type Endpoint, type LinkDetail, type LinkRow, type Message } from "../lib/api";
 import { navigate, useApi, useNow } from "../lib/hooks";
-import { AppBadge, Badge, Card, Confirm, CopyButton, DecisionBadge, Empty, ErrorBox, Segmented, Skeleton, StateBadge, useToast } from "../components/ui";
+import { AppBadge, AppMarkIcon, appTone, Badge, Card, Confirm, CopyButton, DecisionBadge, Empty, ErrorBox, Segmented, Skeleton, StateBadge, useToast } from "../components/ui";
 import { Markdown } from "../components/Markdown";
-import { ago, appLabel, bytes, dateTime, duration, epLabel, time } from "../lib/format";
-import { ClaudeMark, GptMark, IAlert, IArrowRight, IBridge, IChat, ICheckCircle, IExternal, IFolder, IRefresh, ISearch, IX } from "../components/icons";
+import { ago, appLabel, bytes, dateTime, duration, epLabel, modelLabel, time } from "../lib/format";
+import { IAlert, IArrowRight, IBridge, IChat, ICheckCircle, IExternal, IFolder, IRefresh, ISearch, IX } from "../components/icons";
 import { EventLine } from "./Activity";
 
 const KIND_LABEL: Record<string, string> = { review: "Review", auto: "Auto mode", ask: "Question", turn: "Turn review" };
@@ -67,9 +67,15 @@ export function Conversations({ selected }: { selected: string | null }) {
                 </div>
                 <div className="title">{l.title || "(untitled)"}</div>
                 <div className="row">
-                  <AppBadge e={l.requester} compact />
+                  <AppBadge e={l.requester} compact model={l.requesterModel} effort={l.requesterEffort} />
                   <IArrowRight size={12} />
-                  {l.reviewer ? <AppBadge e={l.reviewer} compact /> : <Badge tone="warning">{l.joinCode ? `code ${l.joinCode}` : "pending"}</Badge>}
+                  {l.reviewer ? (
+                    <AppBadge e={l.reviewer} compact model={l.reviewerModel} effort={l.reviewerEffort} />
+                  ) : !l.joinCode && l.reviewerApp ? (
+                    <AppBadge e={{ app: l.reviewerApp, id: "new" }} compact model={l.model} effort={l.effort} />
+                  ) : (
+                    <Badge tone="warning">{l.joinCode ? `code ${l.joinCode}` : "pending"}</Badge>
+                  )}
                   <span style={{ marginLeft: "auto" }} className="row">
                     {l.lastMessage?.decision ? <DecisionBadge decision={l.lastMessage.decision.decision} /> : <StateBadge state={l.status} />}
                   </span>
@@ -154,9 +160,9 @@ function LinkView({ id }: { id: string }) {
         </div>
         <h3 style={{ margin: 0, fontSize: 17, letterSpacing: "-0.01em" }}>{link.title || "(untitled)"}</h3>
         <div className="row wrap small muted">
-          <Participant e={link.requester} title={d.data.requester?.title} role="asked" />
+          <Participant e={link.requester} title={d.data.requester?.title} role="asked" model={link.requesterModel} effort={link.requesterEffort} />
           <IArrowRight size={13} />
-          {link.reviewer ? <Participant e={link.reviewer} title={d.data.reviewer?.title} role={link.kind === "ask" ? "answers" : "reviews"} /> : <Badge tone="warning">{link.joinCode ? `waiting for code ${link.joinCode}` : "reviewer created on first delivery"}</Badge>}
+          {link.reviewer ? <Participant e={link.reviewer} title={d.data.reviewer?.title} role={link.kind === "ask" ? "answers" : "reviews"} model={link.reviewerModel} effort={link.reviewerEffort} /> : !link.joinCode && link.reviewerApp ? <AppBadge e={{ app: link.reviewerApp, id: "new" }} compact model={link.model} effort={link.effort} /> : <Badge tone="warning">{link.joinCode ? `waiting for code ${link.joinCode}` : "reviewer created on first delivery"}</Badge>}
           <span style={{ marginLeft: "auto" }}>
             {messages.length} messages · {bytes(totalBytes)} · started {dateTime(link.createdAt)}
           </span>
@@ -194,8 +200,18 @@ function LinkView({ id }: { id: string }) {
               <dd>{KIND_LABEL[link.kind]} {link.reviewKind ? `(${link.reviewKind})` : ""}{link.ownInitiative ? " · agent's own initiative" : ""}</dd>
               <dt>Requester</dt>
               <dd className="mono">{link.requester.app}:{link.requester.id}{d.data.requester?.surface ? ` · ${d.data.requester.surface}` : ""}</dd>
+              <dt>Requester model</dt>
+              <dd className="mono">{modelLabel(link.requesterModel, link.requesterEffort) || "unknown"}</dd>
               <dt>Reviewer</dt>
               <dd className="mono">{link.reviewer ? `${link.reviewer.app}:${link.reviewer.id}` : "—"}{d.data.reviewer?.surface ? ` · ${d.data.reviewer.surface}` : ""}</dd>
+              <dt>Reviewer model</dt>
+              <dd className="mono">{modelLabel(link.reviewerModel, link.reviewerEffort) || "app default"}</dd>
+              {(link.model || link.effort) && (
+                <>
+                  <dt>Asked for</dt>
+                  <dd className="mono">{modelLabel(link.model, link.effort)}</dd>
+                </>
+              )}
               <dt>Delivery</dt>
               <dd>{link.delivery}</dd>
               <dt>Paths</dt>
@@ -249,10 +265,10 @@ function LinkView({ id }: { id: string }) {
   );
 }
 
-function Participant({ e, title, role }: { e: { app: "claude" | "codex" | "opencode"; id: string }; title?: string | null; role: string }) {
+function Participant({ e, title, role, model, effort }: { e: Endpoint; title?: string | null; role: string; model?: string | null; effort?: string | null }) {
   return (
     <span className="row" title={`${e.app}:${e.id}`}>
-      <AppBadge e={e} compact />
+      <AppBadge e={e} compact model={model} effort={effort} />
       <span>{title ? `“${title.slice(0, 40)}”` : epLabel(e)}</span>
       <span className="muted">{role}</span>
     </span>
@@ -294,10 +310,17 @@ function MessageView({ m, requesterKey, onChange }: { m: Message; requesterKey: 
 
   return (
     <div className={`msg ${right ? "right" : ""}`}>
-      <div className={`avatar ${m.from.app}`}>{m.from.app === "claude" ? <ClaudeMark size={17} /> : <GptMark size={17} />}</div>
+      <div className={`avatar ${m.from.app}`}>
+        <AppMarkIcon app={m.from.app} size={17} />
+      </div>
       <div className="bubble">
         <div className="bubble-head">
           <span className="who">{appLabel(m.from.app)}</span>
+          {(m.model || m.effort) && (
+            <Badge tone={appTone(m.from.app)} title="Model · reasoning effort when this was written">
+              <span className="mono">{modelLabel(m.model, m.effort)}</span>
+            </Badge>
+          )}
           <span>{labelFor(m)}</span>
           <span className="mono">{m.id}</span>
           {m.round > 1 && <span>round {m.round}</span>}

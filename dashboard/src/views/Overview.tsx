@@ -119,9 +119,9 @@ export function Overview({ range }: { range: string }) {
                       <td className="mono">{l.id}</td>
                       <td>
                         <div className="row">
-                          <AppBadge e={l.requester} compact />
+                          <AppBadge e={l.requester} compact model={l.requesterModel} effort={l.requesterEffort} />
                           <IArrowRight size={12} />
-                          {l.reviewer ? <AppBadge e={l.reviewer} compact /> : <Badge tone="warning">{l.joinCode ? `code ${l.joinCode}` : "pending"}</Badge>}
+                          {l.reviewer ? <AppBadge e={l.reviewer} compact model={l.reviewerModel} effort={l.reviewerEffort} /> : !l.joinCode && l.reviewerApp ? <AppBadge e={{ app: l.reviewerApp, id: "new" }} compact model={l.model} effort={l.effort} /> : <Badge tone="warning">{l.joinCode ? `code ${l.joinCode}` : "pending"}</Badge>}
                         </div>
                       </td>
                       <td>

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Endpoint, Message } from "../lib/api";
-import { appLabel, shortId } from "../lib/format";
-import { ClaudeMark, GptMark, IAlert, ICheckCircle, IInfo, IX, IXCircle, IClock, ICopy, ICheck } from "./icons";
+import { appLabel, modelLabel, shortId } from "../lib/format";
+import { ClaudeMark, GptMark, OpenCodeMark, IAlert, ICheckCircle, IInfo, IX, IXCircle, IClock, ICopy, ICheck } from "./icons";
 
 export function Card({ title, sub, right, children, flush, className = "" }: { title?: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode; flush?: boolean; className?: string }) {
   return (
@@ -27,14 +27,16 @@ export function Kpi({ label, value, hint, icon, spark }: { label: string; value:
         {icon}
         {label}
       </div>
-      <div className="value">{value}</div>
+      <div className="value-row">
+        <div className="value">{value}</div>
+        {spark && <div className="spark">{spark}</div>}
+      </div>
       {hint && <div className="hint">{hint}</div>}
-      {spark && <div className="spark">{spark}</div>}
     </div>
   );
 }
 
-export function Badge({ tone = "neutral", children, title }: { tone?: "neutral" | "good" | "warning" | "critical" | "info" | "claude" | "gpt" | "outline"; children: ReactNode; title?: string }) {
+export function Badge({ tone = "neutral", children, title }: { tone?: "neutral" | "good" | "warning" | "critical" | "info" | "claude" | "gpt" | "opencode" | "outline"; children: ReactNode; title?: string }) {
   return (
     <span className={`badge ${tone}`} title={title}>
       {children}
@@ -42,12 +44,20 @@ export function Badge({ tone = "neutral", children, title }: { tone?: "neutral" 
   );
 }
 
-export function AppBadge({ e, compact }: { e: Endpoint | null | undefined; compact?: boolean }) {
+export const appTone = (app?: string | null) => (app === "claude" ? "claude" : app === "opencode" ? "opencode" : "gpt");
+export function AppMarkIcon({ app, size = 12 }: { app?: string | null; size?: number }) {
+  return app === "claude" ? <ClaudeMark size={size} /> : app === "opencode" ? <OpenCodeMark size={size} /> : <GptMark size={size} />;
+}
+
+/** A chat: app, model · effort when known, id. Always one line; the model shortens with an ellipsis. */
+export function AppBadge({ e, compact, model, effort }: { e: Endpoint | null | undefined; compact?: boolean; model?: string | null; effort?: string | null }) {
   if (!e) return <Badge tone="info">BlueAIBridge</Badge>;
+  const ml = modelLabel(model, effort);
   return (
-    <Badge tone={e.app === "claude" ? "claude" : "gpt"} title={`${appLabel(e.app)} ${e.id}`}>
-      {e.app === "claude" ? <ClaudeMark size={12} /> : <GptMark size={12} />}
+    <Badge tone={appTone(e.app)} title={[`${appLabel(e.app)} ${e.id}`, ml].filter(Boolean).join(" · ")}>
+      <AppMarkIcon app={e.app} />
       {appLabel(e.app)}
+      {ml && <span className="mono badge-model">{ml}</span>}
       {!compact && <span className="mono" style={{ fontWeight: 500, opacity: 0.8 }}>{shortId(e.id)}</span>}
     </Badge>
   );

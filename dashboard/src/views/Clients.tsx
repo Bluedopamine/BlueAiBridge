@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, type ClientInfo, type InstallResult, type InstallStatus, type InstallTarget, type AutoState } from "../lib/api";
 import { navigate, useApi, useNow } from "../lib/hooks";
 import { AppBadge, Badge, Card, Confirm, Empty, ErrorBox, Skeleton, useToast } from "../components/ui";
-import { ago } from "../lib/format";
+import { ago, modelLabel } from "../lib/format";
 import { ClaudeMark, GptMark, IBolt, ICheck, ICheckCircle, IAlert, IClients, IDownload, IMenu, ITrash, IXCircle, IShield } from "../components/icons";
 
 type Action = { target: string; action: "install" | "uninstall"; label: string };
@@ -108,6 +108,7 @@ export function Clients() {
               <thead>
                 <tr>
                   <th>Chat</th>
+                  <th>Model</th>
                   <th>Where</th>
                   <th>Folder</th>
                   <th>Listening</th>
@@ -124,6 +125,9 @@ export function Clients() {
                         <AppBadge e={c} />
                         {c.title && <span className="trunc" style={{ maxWidth: 220 }}>{c.title}</span>}
                       </div>
+                    </td>
+                    <td className="mono small trunc" style={{ maxWidth: 180 }} title={modelLabel(c.model, c.effort)}>
+                      {modelLabel(c.model, c.effort) || <span className="muted">—</span>}
                     </td>
                     <td>
                       <Badge tone="outline">{c.surface}</Badge>
