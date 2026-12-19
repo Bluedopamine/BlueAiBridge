@@ -103,19 +103,33 @@ struct AppBadge: View {
     var effort: String? = nil
     var body: some View {
         if let e = endpoint {
-            HStack(spacing: 4) {
-                AppMark(app: e.app, size: 10)
-                Text(e.appName).font(.caption.weight(.semibold))
-                if let m = Fmt.modelLabel(model, effort) { Text(m).font(.caption.monospaced()) }
-                if showId { Text(Fmt.shortId(e.id)).font(.caption.monospaced()).opacity(0.75) }
+            // always one line: with less room, drop the provider prefix, then the model, then the id
+            let full = Fmt.modelLabel(model, effort)
+            let short = Fmt.modelLabel(model.map { $0.split(separator: "/").last.map(String.init) ?? $0 }, effort)
+            ViewThatFits(in: .horizontal) {
+                chip(e, full, showId)
+                chip(e, short, showId)
+                chip(e, short, false)
+                chip(e, nil, false)
             }
-            .padding(.horizontal, 7).padding(.vertical, 2.5)
-            .foregroundStyle(Palette.app(e.app))
-            .background(Capsule().fill(Palette.app(e.app).opacity(0.13)))
-            .help(e.key)
+            .help([e.key, full].compactMap { $0 }.joined(separator: " · "))
         } else {
             Pill(text: "BlueAIBridge", color: Palette.brand)
         }
+    }
+
+    func chip(_ e: Endpoint, _ label: String?, _ id: Bool) -> some View {
+        HStack(spacing: 4) {
+            AppMark(app: e.app, size: 10)
+            Text(e.appName).font(.caption.weight(.semibold))
+            if let m = label { Text(m).font(.caption.monospaced()).opacity(0.9) }
+            if id { Text(Fmt.shortId(e.id)).font(.caption.monospaced()).opacity(0.75) }
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 7).padding(.vertical, 2.5)
+        .foregroundStyle(Palette.app(e.app))
+        .background(Capsule().fill(Palette.app(e.app).opacity(0.13)))
     }
 }
 
