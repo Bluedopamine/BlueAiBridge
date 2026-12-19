@@ -477,7 +477,7 @@ struct SettingsPage: View {
                 TextField("default", text: effort).frame(width: 260)
             }
             field("Allowed models", allowed.wrappedValue.isEmpty ? "Any model. Add models to restrict \(name) advisors to them." : "Only these models. The agent sees this list in its tool descriptions.") {
-                ModelAllowlist(selection: allowed, options: options)
+                ModelAllowlist(selection: allowed, options: options) { await loadCatalog(refresh: true) }
             }
         }
     }
@@ -501,7 +501,11 @@ struct SettingsPage: View {
             rules = r.rules; savedRules = r.rules; rulesFile = r.file ?? ""
             error = nil
         } catch { self.error = error }
-        catalog = try? await model.broker.get("/api/models", timeout: 60)
+        await loadCatalog()
+    }
+
+    func loadCatalog(refresh: Bool = false) async {
+        if let c: ModelCatalog = try? await model.broker.get(refresh ? "/api/models?refresh=1" : "/api/models", timeout: 90) { catalog = c }
     }
 
     func save() async {
@@ -523,17 +527,14 @@ struct SettingsPage: View {
 }
 
 
-/// Allowed models of one advisor: chips you can remove, and a search box that adds from the advisor's model list (or any name you type).
+/// Allowed models of one advisor: chips you can remove, and a picker that lists every model the advisor offers
+/// (grouped by provider, searchable), plus any name you type.
 struct ModelAllowlist: View {
     @Binding var selection: [String]
     let options: [ModelOption]
-    @State private var query = ""
-
-    var matches: [ModelOption] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return [] }
-        return Array(options.filter { !selection.contains($0.id) && ($0.id.lowercased().contains(q) || $0.name.lowercased().contains(q)) }.prefix(8))
-    }
+    var refresh: () async -> Void = {}
+    @State private var browsing = false
+    @State private var custom = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -549,25 +550,98 @@ struct ModelAllowlist: View {
                     }
                 }
             }
-            HStack {
-                TextField(options.isEmpty ? "model name" : "search \(options.count) models…", text: $query).frame(width: 260)
-                    .onSubmit { add(matches.first?.id ?? query) }
-                Button("Add") { add(matches.first?.id ?? query) }.disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
+            HStack(spacing: 8) {
+                Button(options.isEmpty ? "No model list" : "Choose from \(options.count) models…", systemImage: "list.bullet") { browsing = true }
+                    .disabled(options.isEmpty)
+                    .popover(isPresented: $browsing, arrowEdge: .bottom) { ModelBrowser(selection: $selection, options: options, refresh: refresh) }
+                TextField("or type a name", text: $custom).frame(width: 170).onSubmit(addCustom)
+                Button("Add", action: addCustom).disabled(custom.trimmingCharacters(in: .whitespaces).isEmpty)
                 if !selection.isEmpty { Button("Clear") { selection = [] }.buttonStyle(.link) }
             }
-            ForEach(matches) { m in
-                Button { add(m.id) } label: {
-                    HStack { Image(systemName: "plus.circle"); Text(m.id).font(.caption.monospaced()); if m.name != m.id { Text(m.name).font(.caption).foregroundStyle(.secondary) } }
-                }.buttonStyle(.borderless)
-            }
         }
-        .frame(width: 420, alignment: .leading)
+        .frame(width: 480, alignment: .leading)
     }
 
-    func add(_ id: String) {
-        let v = id.trimmingCharacters(in: .whitespaces)
+    func addCustom() {
+        let v = custom.trimmingCharacters(in: .whitespaces)
         if !v.isEmpty && !selection.contains(v) { selection.append(v) }
-        query = ""
+        custom = ""
+    }
+}
+
+/// The popover list: search, provider filter, one checkbox per model.
+struct ModelBrowser: View {
+    @Binding var selection: [String]
+    let options: [ModelOption]
+    var refresh: () async -> Void
+    @State private var query = ""
+    @State private var provider = ""
+    @State private var onlySelected = false
+    @State private var refreshing = false
+
+    /// "openai/gpt-6-luna-fast" -> "openai"; ChatGPT / Claude ids have no provider.
+    static func providerOf(_ id: String) -> String { id.contains("/") ? String(id.split(separator: "/")[0]) : "" }
+
+    var providers: [(String, Int)] {
+        Dictionary(grouping: options, by: { Self.providerOf($0.id) }).map { ($0.key, $0.value.count) }.filter { !$0.0.isEmpty }.sorted { $0.0 < $1.0 }
+    }
+
+    var shown: [ModelOption] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return options.filter { m in
+            (provider.isEmpty || Self.providerOf(m.id) == provider)
+                && (!onlySelected || selection.contains(m.id))
+                && (q.isEmpty || m.id.lowercased().contains(q) || m.name.lowercased().contains(q))
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TextField("Search models", text: $query).textFieldStyle(.roundedBorder)
+                if providers.count > 1 {
+                    Picker("", selection: $provider) {
+                        Text("All providers (\(options.count))").tag("")
+                        ForEach(providers, id: \.0) { p in Text("\(p.0) (\(p.1))").tag(p.0) }
+                    }.labelsHidden().frame(width: 200)
+                }
+            }
+            HStack {
+                Toggle("Only selected", isOn: $onlySelected).toggleStyle(.checkbox)
+                Spacer()
+                Text("\(shown.count) shown · \(selection.count) selected").font(.caption).foregroundStyle(.secondary)
+            }
+            List {
+                ForEach(shown) { m in
+                    let on = selection.contains(m.id)
+                    Button {
+                        if on { selection.removeAll { $0 == m.id } } else { selection.append(m.id) }
+                    } label: {
+                        HStack {
+                            Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? Color.accentColor : .secondary)
+                            Text(m.id).font(.callout.monospaced())
+                            if m.name != m.id { Text(m.name).font(.caption).foregroundStyle(.secondary) }
+                            Spacer()
+                            if !m.efforts.isEmpty { Text(m.efforts.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary) }
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+            .listStyle(.bordered(alternatesRowBackgrounds: true))
+            .frame(minHeight: 320)
+            HStack {
+                Button("Select shown") { for m in shown where !selection.contains(m.id) { selection.append(m.id) } }.disabled(shown.isEmpty)
+                Button("Unselect shown") { let ids = Set(shown.map(\.id)); selection.removeAll { ids.contains($0) } }.disabled(shown.isEmpty)
+                Spacer()
+                Button {
+                    Task { refreshing = true; await refresh(); refreshing = false }
+                } label: { if refreshing { ProgressView().controlSize(.small) } else { Label("Reload list", systemImage: "arrow.clockwise") } }
+                    .help("Ask the advisor's CLI again for its models")
+            }
+            Text("Remember to Save changes in Settings.").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .frame(width: 560, height: 520)
     }
 }
 

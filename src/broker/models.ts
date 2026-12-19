@@ -34,7 +34,8 @@ export async function modelCatalog(refresh = false): Promise<ModelCatalog> {
     (async () => {
       const bin = locateOpencode();
       if (!bin) return [];
-      const r = await run(bin.path, ["models"], { env: childEnv(), timeoutMs: 30_000 });
+      // --standalone: the same model list the advisor runs see (they use a private server too)
+      const r = await run(bin.path, ["models", "--standalone"], { env: childEnv(), timeoutMs: 60_000 });
       return r.stdout
         .split("\n")
         .map((l) => l.trim())
