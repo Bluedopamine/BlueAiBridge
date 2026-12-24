@@ -1,8 +1,4 @@
-<p align="center">
-  <img src="docs/assets/logo.png" width="112" alt="BlueAIBridge logo">
-</p>
-
-<h1 align="center">BlueAIBridge</h1>
+<h1><img src="docs/assets/banner.png" alt="BlueAIBridge: Claude Code and ChatGPT review and talk to each other. Developed with love by the BlueDopamine team" width="100%"></h1>
 
 <p align="center">
   <b>Claude Code and ChatGPT review and talk to each other, with your own subscriptions and no API keys.</b><br>
@@ -48,13 +44,19 @@ Needs macOS 14 or later on Apple silicon. Everything else (the bridge and Node.j
    mkdir -p ~/Applications && unzip -o ~/Downloads/BlueAIBridge-*-macos-arm64.zip -d ~/Applications
    ```
 
-2. Let macOS open it. The app isn't notarized yet, so macOS blocks it the first time. Either remove the download quarantine:
+2. Let macOS open it. The app isn't notarized yet, so macOS blocks it the first time. Remove the download quarantine:
 
    ```bash
    xattr -dr com.apple.quarantine ~/Applications/BlueAIBridge.app
    ```
 
-   or open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+   If you put the app in `/Applications` instead, run:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/BlueAIBridge.app
+   ```
+
+   Or open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 
 3. Open it from `~/Applications` or Spotlight. The first time (and after each update) it sets itself up: it installs the bridge, connects Claude Code and Codex, starts the broker, and adds the menu-bar icon at login. Closing the window keeps it running in the menu bar.
 
