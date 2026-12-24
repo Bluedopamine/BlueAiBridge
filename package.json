@@ -4,7 +4,7 @@
   "description": "BlueAIBridge: Claude Code and ChatGPT/Codex review and talk to each other, with a live monitoring dashboard and a macOS menu-bar app.",
   "type": "module",
   "private": true,
-  "license": "MIT",
+  "license": "Apache-2.0",
   "bin": {
     "blueai": "dist/src/cli.js"
   },

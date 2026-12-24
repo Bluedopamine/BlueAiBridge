@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/macOS-ready-16a34a" alt="macOS: ready">
   <img src="https://img.shields.io/badge/Ubuntu%20·%20Windows%20·%20Web-in%20development-d97706" alt="Ubuntu, Windows and web: in development">
   <a href="#contributing"><img src="https://img.shields.io/badge/PRs-welcome-2563eb" alt="Pull requests welcome"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-2563eb" alt="License: Apache 2.0"></a>
 </p>
 
 ## Where things stand
@@ -266,3 +267,7 @@ To send a change:
 The project lives in two places with the same code: [ahorazahedi/BlueAiBridge](https://github.com/ahorazahedi/BlueAiBridge) and [Bluedopamine/BlueAiBridge](https://github.com/Bluedopamine/BlueAiBridge). Please send issues and pull requests to the first one, so everything stays in one place.
 
 Thank you for helping. 💙
+
+## License
+
+Copyright 2026 Ahora Zahedi and the BlueDopamine team. Licensed under the [Apache License 2.0](LICENSE). The bundled Inter font has its own license, in [Inter-LICENSE.txt](desktop/assets/fonts/Inter-LICENSE.txt).
