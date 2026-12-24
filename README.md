@@ -8,12 +8,24 @@
 <p align="center">
   <a href="../../actions/workflows/build.yml"><img src="../../actions/workflows/build.yml/badge.svg" alt="build"></a>
   <a href="../../releases/latest"><img src="https://img.shields.io/badge/download-latest%20release-2563eb" alt="Download"></a>
-  <img src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Ubuntu-supported-0f766e" alt="Platforms">
-  <img src="https://img.shields.io/badge/status-under%20heavy%20development-d97706" alt="Status: under heavy development">
+  <img src="https://img.shields.io/badge/macOS-ready-16a34a" alt="macOS: ready">
+  <img src="https://img.shields.io/badge/Ubuntu%20·%20Windows%20·%20Web-in%20development-d97706" alt="Ubuntu, Windows and web: in development">
+  <a href="#contributing"><img src="https://img.shields.io/badge/PRs-welcome-2563eb" alt="Pull requests welcome"></a>
 </p>
 
-> [!WARNING]
-> **BlueAIBridge is under heavy development.** The apps and the bridge may be unstable, and features, settings and file formats can change between releases without notice. Use it at your own risk, and keep your work in git so you can undo anything an agent changes.
+## Where things stand
+
+| | Status | What to expect |
+|---|---|---|
+| **macOS app** | 🟢 **Ready to use** | The most complete version, and the one we recommend. |
+| **Ubuntu app** | 🟡 **In development** | Usable, but you may run into bugs and rough edges. |
+| **Windows app** | 🟡 **In development** | Shares its code with the Ubuntu app, so expect the same. |
+| **Web dashboard** | 🟡 **In development** | Usable, but some pages may misbehave or change. |
+
+> [!NOTE]
+> **Found something broken? You can help us fix it.** [Open an issue](https://github.com/ahorazahedi/BlueAiBridge/issues/new) and tell us what happened. Already fixed it? [Send a pull request](#contributing). Every idea that could make BlueAIBridge better is welcome.
+
+Features, settings and file formats can still change between releases. Keep your work in git, so you can undo anything an agent changes.
 
 <p align="center">
   <img src="docs/assets/screenshots/macos-overview.jpg" width="900" alt="BlueAIBridge on macOS: overview with traffic by direction, data flow, verdicts and live activity">
@@ -237,3 +249,20 @@ Pushing a version tag publishes all of them as a GitHub release:
 git tag v1.0.1 && git push origin v1.0.1
 ```
 
+## Contributing
+
+BlueAIBridge gets better with every person who tries it, and you don't have to write code to help.
+
+- 🐛 **Something broke?** [Open an issue](https://github.com/ahorazahedi/BlueAiBridge/issues/new). Tell us your system, the app version, what you did and what you saw. The output of `blueai doctor` or a screenshot helps a lot; remove anything private first.
+- 🔧 **Fixed it?** [Open a pull request](https://github.com/ahorazahedi/BlueAiBridge/pulls). Small fixes are as welcome as big ones, and Ubuntu, Windows and the web dashboard are where help counts most.
+- 💡 **Have an idea?** [Share it in an issue](https://github.com/ahorazahedi/BlueAiBridge/issues/new), even if it's only half formed. We're open to anything that could make this better.
+
+To send a change:
+
+1. Fork the repository and create a branch.
+2. Make the change, then run `npm test` and `npm run typecheck`. For the Ubuntu and Windows app, also run `flutter analyze` and `flutter test` in `desktop/`.
+3. Open a pull request that says what changed and why. Add a screenshot if it changes the UI.
+
+The project lives in two places with the same code: [ahorazahedi/BlueAiBridge](https://github.com/ahorazahedi/BlueAiBridge) and [Bluedopamine/BlueAiBridge](https://github.com/Bluedopamine/BlueAiBridge). Please send issues and pull requests to the first one, so everything stays in one place.
+
+Thank you for helping. 💙
