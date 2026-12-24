@@ -11,4 +11,4 @@ PRODUCT_NAME = blue_ai_bridge
 PRODUCT_BUNDLE_IDENTIFIER = com.blueaibridge.blueAiBridge
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.blueaibridge. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 Ahora Zahedi and the BlueDopamine team. Licensed under Apache 2.0.

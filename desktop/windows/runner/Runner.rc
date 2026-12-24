@@ -93,7 +93,7 @@ BEGIN
             VALUE "FileDescription", "blue_ai_bridge" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "blue_ai_bridge" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.blueaibridge. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Ahora Zahedi and the BlueDopamine team. Licensed under Apache 2.0." "\0"
             VALUE "OriginalFilename", "blue_ai_bridge.exe" "\0"
             VALUE "ProductName", "blue_ai_bridge" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
